@@ -65,7 +65,9 @@ class AboutPage extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Refocal $version', style: t.titleLarge),
+          Text('Colour Store AI Upscaler $version', style: t.titleLarge),
+          const Text('Personal test build · Based on Refocal'),
+          const SelectableText('Modified source: https://github.com/Danishcolourstore/refocal/tree/colour-store-personal'),
           const SizedBox(height: 16),
           const AboutUpdateTile(),
           Text(l10n.aboutAlpha),
@@ -95,7 +97,7 @@ class AboutPage extends ConsumerWidget {
               if (!context.mounted) return;
               showLicensePage(
                 context: context,
-                applicationName: 'Refocal',
+                applicationName: 'Colour Store AI Upscaler',
                 applicationVersion: version,
                 applicationLegalese: '© 2026 The Refocal Authors · Apache-2.0',
               );

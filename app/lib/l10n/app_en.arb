@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appTitle": "Refocal",
+  "appTitle": "Colour Store AI Upscaler",
   "homeModelMissing": "This build has no model.",
   "homeChoosePhoto": "Choose a photo",
   "homeNotFinished": "Not finished",

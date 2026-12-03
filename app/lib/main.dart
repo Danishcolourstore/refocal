@@ -72,8 +72,8 @@ class RefocalApp extends ConsumerWidget {
     });
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.indigo, brightness: Brightness.dark),
+      theme: ThemeData(colorSchemeSeed: const Color(0xFFB29B72)),
+      darkTheme: ThemeData(colorSchemeSeed: const Color(0xFFB29B72), brightness: Brightness.dark),
       locale: code == null ? null : Locale(code),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,

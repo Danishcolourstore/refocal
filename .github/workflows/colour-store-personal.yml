@@ -1,0 +1,63 @@
+name: Colour Store personal Android APK
+on:
+  push:
+    branches: [colour-store-personal]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check private archive password
+        env:
+          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
+        run: |
+          if [ "${#PERSONAL_APK_PASSWORD}" -lt 12 ]; then
+            echo "::error::Set the PERSONAL_APK_PASSWORD Actions secret (at least 12 characters) before building."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: git submodule update --init --recursive
+      - name: Fetch and verify upstream bundled models
+        run: tools/models/fetch.sh
+      - name: Build pinned toolchain
+        run: docker build -t refocal-rebuilder:personal --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" tools/rebuilder
+      - name: Build unsigned ARM64 APK
+        run: |
+          src=/home/vagrant/build/io.github.refocal.app
+          docker run --rm -v "$PWD:$src" -e ORG_GRADLE_PROJECT_refocalAbis=arm64-v8a -w "$src/app" refocal-rebuilder:personal bash -euc '
+            export PATH=$PWD/../flutter/bin:$PATH
+            git config --global --add safe.directory "*"
+            flutter --suppress-analytics config --no-analytics >/dev/null
+            flutter --suppress-analytics build apk --release --flavor fdroid --target-platform android-arm64 --split-debug-info=build/symbols-personal'
+      - name: Sign and validate APK
+        env:
+          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
+        run: |
+          mkdir -p personal-dist
+          cp app/build/app/outputs/flutter-apk/app-fdroid-release.apk personal-dist/unsigned.apk
+          docker run --rm -e PERSONAL_APK_PASSWORD -v "$PWD/personal-dist:/d" refocal-rebuilder:personal bash -euc '
+            keytool -genkeypair -keystore /d/personal-signing.p12 -storetype PKCS12 -storepass:env PERSONAL_APK_PASSWORD -alias colourstore -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Colour Store Personal Test"
+            zipalign -f -P 16 4 /d/unsigned.apk /d/aligned.apk
+            apksigner sign --ks /d/personal-signing.p12 --ks-key-alias colourstore --ks-pass env:PERSONAL_APK_PASSWORD --out /d/Colour-Store-AI-Upscaler.apk /d/aligned.apk
+            apksigner verify --verbose /d/Colour-Store-AI-Upscaler.apk
+            zipalign -c -P 16 4 /d/Colour-Store-AI-Upscaler.apk
+            aapt dump badging /d/Colour-Store-AI-Upscaler.apk | grep -F com.colourstore.aiupscaler
+            aapt dump badging /d/Colour-Store-AI-Upscaler.apk | grep -F arm64-v8a
+            rm /d/unsigned.apk /d/aligned.apk
+            rm -f /d/*.idsig'
+      - name: Encrypt personal download
+        env:
+          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
+        run: |
+          cd personal-dist
+          sha256sum Colour-Store-AI-Upscaler.apk > SHA256SUMS.txt
+          7z a -tzip -mem=AES256 "-p$PERSONAL_APK_PASSWORD" Colour-Store-Personal.zip Colour-Store-AI-Upscaler.apk personal-signing.p12 SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Colour-Store-Personal-encrypted
+          path: personal-dist/Colour-Store-Personal.zip
+          retention-days: 7
+          if-no-files-found: error

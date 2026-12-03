@@ -25,7 +25,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.refocal.app"
+        applicationId = "com.colourstore.aiupscaler"
         minSdk = 29 // NFR-COMPAT-001
         targetSdk = 36 // NFR-COMPAT-002
         versionCode = flutter.versionCode
