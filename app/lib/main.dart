@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'bootstrap/app_log.dart';
+import 'features/access/grains_access_gate.dart';
 import 'bootstrap/processing.dart';
 import 'bootstrap/settings.dart';
 import 'features/about/about_page.dart';
@@ -30,7 +31,7 @@ void main() {
   registerNativeLicenses();
   AppLog.installErrorHandlers();
   ProcessingActions.install();
-  runApp(const ProviderScope(child: RefocalApp()));
+  runApp(const ProviderScope(child: GrainsAccessGate(child: RefocalApp())));
 }
 
 final _router = GoRouter(
