@@ -18,7 +18,9 @@ jobs:
       - name: Build and run codec quality tests
         run: |
           cmake --build native/build-quality --target test_codecs -j2
-          ctest --test-dir native/build-quality -R '^codecs
+          ctest --test-dir native/build-quality -R '^codecs$' --output-on-failure
+  android:
+    needs: native-quality
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -84,74 +86,5 @@ jobs:
         with:
           name: Grains-Foundation-encrypted
           path: personal-dist/Grains-Foundation.zip
-          retention-days: 7
-          if-no-files-found: error
- --output-on-failure
-  android:
-    needs: native-quality
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - name: Check private archive password
-        env:
-          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
-        run: |
-          if [ "${#PERSONAL_APK_PASSWORD}" -lt 12 ]; then
-            echo "::error::Set the PERSONAL_APK_PASSWORD Actions secret (at least 12 characters) before building."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: git submodule update --init --recursive
-      - name: Fetch and verify upstream bundled models
-        run: tools/models/fetch.sh
-      - name: Build pinned toolchain
-        run: docker build -t refocal-rebuilder:personal --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" tools/rebuilder
-      - name: Build unsigned ARM64 APK
-        run: |
-          src=/home/vagrant/build/io.github.refocal.app
-          docker run --rm -v "$PWD:$src" -e ORG_GRADLE_PROJECT_refocalAbis=arm64-v8a -w "$src/app" refocal-rebuilder:personal bash -euc '
-            export PATH=$PWD/../flutter/bin:$PATH
-            git config --global --add safe.directory "*"
-            flutter --suppress-analytics config --no-analytics >/dev/null
-            flutter --suppress-analytics build apk --release --flavor fdroid --target-platform android-arm64 --split-debug-info=build/symbols-personal'
-      - name: Recover original encrypted signing key
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
-        run: |
-          mkdir -p personal-dist
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15700485110/zip" > "$work/outer.zip"
-          unzip -q "$work/outer.zip" -d "$work"
-          7z x -y "-p$PERSONAL_APK_PASSWORD" "-o$work/key" "$work/REFINE-Personal.zip" personal-signing.p12
-          test -s "$work/key/personal-signing.p12"
-          install -m 600 "$work/key/personal-signing.p12" personal-dist/personal-signing.p12
-      - name: Sign and validate APK
-        env:
-          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
-        run: |
-          mkdir -p personal-dist
-          cp app/build/app/outputs/flutter-apk/app-fdroid-release.apk personal-dist/unsigned.apk
-          docker run --rm -e PERSONAL_APK_PASSWORD -v "$PWD/personal-dist:/d" refocal-rebuilder:personal bash -euc '
-            zipalign -f -P 16 4 /d/unsigned.apk /d/aligned.apk
-            apksigner sign --ks /d/personal-signing.p12 --ks-key-alias colourstore --ks-pass env:PERSONAL_APK_PASSWORD --out /d/REFINE.apk /d/aligned.apk
-            apksigner verify --verbose /d/REFINE.apk
-            zipalign -c -P 16 4 /d/REFINE.apk
-            aapt dump badging /d/REFINE.apk | grep -F com.colourstore.aiupscaler
-            aapt dump badging /d/REFINE.apk | grep -F arm64-v8a
-            rm /d/unsigned.apk /d/aligned.apk
-            rm -f /d/*.idsig'
-      - name: Encrypt personal download
-        env:
-          PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
-        run: |
-          cd personal-dist
-          sha256sum REFINE.apk > SHA256SUMS.txt
-          7z a -tzip -mem=AES256 "-p$PERSONAL_APK_PASSWORD" REFINE-Personal.zip REFINE.apk personal-signing.p12 SHA256SUMS.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: REFINE-Personal-encrypted
-          path: personal-dist/REFINE-Personal.zip
           retention-days: 7
           if-no-files-found: error
