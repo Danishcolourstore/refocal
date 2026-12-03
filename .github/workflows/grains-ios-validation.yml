@@ -11,7 +11,7 @@ concurrency:
 jobs:
   iphone:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,9 +23,27 @@ jobs:
           echo "$PWD/flutter/bin" >> "$GITHUB_PATH"
           flutter/bin/flutter --version
       - name: Prepare bundled models
-        run: bash tools/models/fetch.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v sha256sum >/dev/null; then
+            brew install coreutils
+          fi
+          bash tools/models/fetch.sh
       - name: Resolve Flutter packages
         run: flutter pub get
       - name: Build iPhone app without signing
         working-directory: app
         run: flutter build ios --release --no-codesign
+      - name: Verify unsigned device app
+        run: |
+          test -f app/build/ios/iphoneos/Runner.app/Runner
+          test -f app/build/ios/iphoneos/Runner.app/Frameworks/enh.framework/enh
+          file app/build/ios/iphoneos/Runner.app/Runner
+          ditto -c -k --keepParent app/build/ios/iphoneos/Runner.app Grains-iOS-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Grains-iOS-unsigned-validation
+          path: Grains-iOS-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7
