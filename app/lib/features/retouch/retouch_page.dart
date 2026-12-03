@@ -115,8 +115,9 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   // Coalesce rapid slider input. Never run two preview workers simultaneously.
   // Full-size exports continue to use the existing native engine.
   void _schedulePreview({bool immediate=false}) {
-    _previewTimer?.cancel();
     if(!mounted || _busy || _previewPixels==null || _revision==_renderedRevision || _rendering) return;
+    if(!immediate && (_previewTimer?.isActive ?? false)) return;
+    _previewTimer?.cancel();
     _previewTimer=Timer(immediate?Duration.zero:const Duration(milliseconds:90),_refreshPreview);
   }
 
