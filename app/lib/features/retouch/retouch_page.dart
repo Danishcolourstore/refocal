@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bootstrap/engine.dart';
+import '../../bootstrap/settings.dart';
 import 'retouch_engine.dart';
 
 class RetouchPage extends ConsumerStatefulWidget {
@@ -83,7 +84,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     try {
       desc=await ui.ImageDescriptor.encoded(buffer);
       final w=desc.width,h=desc.height;
-      if(!preview && w*h>12000000) throw StateError('Full-size retouch export currently supports up to 12 MP. The original has not been changed.');
+      if(w*h>100000000) throw StateError('Retouch currently supports photos up to 100 MP.');
       final ratio=preview ? math.min(1.0,1400/math.max(w,h)) : 1.0;
       codec=await desc.instantiateCodec(targetWidth:math.max(1,(w*ratio).round()),targetHeight:math.max(1,(h*ratio).round()));
       return (await codec.getNextFrame()).image;
@@ -119,22 +120,29 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     } finally {codec?.dispose();desc?.dispose();buffer.dispose();}
   }
 
-  Future<void> _process({required bool save}) async {
+  Future<void> _process({required bool save, bool jpeg=false}) async {
     if(_path==null || _busy) return;
     setState((){_busy=true;_error=null;});
     File? export;
     try {
       final platform=ref.read(platformApiProvider);
-      final png=await _render(!save);
-      if(!mounted) return;
       if(save) {
-        final name='Grains_Retouch_${DateTime.now().millisecondsSinceEpoch}.png';
+        final settings=await ref.read(settingsProvider.future);
+        final engine=await ref.read(engineProvider.future);
+        final name='Grains_Retouch_${DateTime.now().millisecondsSinceEpoch}.${jpeg?'jpg':'png'}';
         export=File('${_dir!.path}/$name');
-        await export.writeAsBytes(png,flush:true);
-        final uri=await platform.saveToFile(export.path,name,'image/png');
-        if(mounted && uri!=null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Retouched copy saved')));
+        await engine.native.retouchOriginal(_path!,export.path,{
+          'smooth':_smooth,'dodge':_dodge,'texture':_texture,'grain':_grain,
+          'grainSize':_size,'grainTarget':_target,'local':_local,
+          'x':_x,'y':_y,'radius':_radius,'quality':100,
+          'format':jpeg?'jpeg':'png','keepGps':settings.keepGps,'aiMarker':settings.aiMarker,
+        });
+        if(!mounted) return;
+        final uri=await platform.saveToFile(export.path,name,jpeg?'image/jpeg':'image/png');
+        if(mounted && uri!=null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Full-size retouched copy saved')));
       } else {
-        setState((){_after=png;_dirty=false;_original=false;});
+        final png=await _render(true);
+        if(mounted) setState((){_after=png;_dirty=false;_original=false;});
       }
     } catch(e) {
       if(mounted) setState(()=>_error='Processing failed: $e');
@@ -201,8 +209,9 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
             DropdownMenuItem(value:3,child:Text('Grain: highlights')),
           ]),
           FilledButton(onPressed:_busy?null:()=>_process(save:false),child:const Text('Update preview')),
-          OutlinedButton(onPressed:_busy?null:()=>_process(save:true),child:const Text('Export original-size PNG')),
-          const Text('Full-size export limit: 12 MP. PNG export does not preserve EXIF or ICC. Preview is reduced only for display. Original file is unchanged.'),
+          FilledButton(onPressed:_busy?null:()=>_process(save:true,jpeg:true),child:const Text('Export JPEG · 100 quality')),
+          OutlinedButton(onPressed:_busy?null:()=>_process(save:true),child:const Text('Export lossless PNG')),
+          const Text('Original-size export · up to 100 MP, subject to device memory. Source ICC and supported EXIF retained when present. Preview is reduced only for display.'),
         ],
       ]),
     ));

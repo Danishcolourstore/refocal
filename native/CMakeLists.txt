@@ -148,7 +148,7 @@ if(CMAKE_TOOLCHAIN_FILE)
   list(APPEND JPEG_CMAKE_ARGS -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE})
 endif()
 set(JPEG_FORWARD ANDROID_ABI ANDROID_PLATFORM ANDROID_STL ANDROID_NDK CMAKE_OSX_ARCHITECTURES
-    CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_MAKE_PROGRAM CMAKE_C_COMPILER_LAUNCHER)
+    CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT CMAKE_MAKE_PROGRAM CMAKE_C_COMPILER_LAUNCHER)
 if(CMAKE_CROSSCOMPILING)
   list(APPEND JPEG_FORWARD CMAKE_SYSTEM_NAME CMAKE_SYSTEM_PROCESSOR)
 endif()
@@ -264,6 +264,11 @@ add_library(enh SHARED core/src/enh_export_anchor.cpp)
 target_link_libraries(enh PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,enh_core>")
 target_include_directories(enh PUBLIC include)
 enh_warnings(enh)
+if(IOS)
+  set_target_properties(enh PROPERTIES FRAMEWORK TRUE FRAMEWORK_VERSION A
+    MACOSX_FRAMEWORK_IDENTIFIER com.colourstore.grains.enh
+    PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/include/enh.h")
+endif()
 if(ANDROID)
   # 16 KB page size (Android 15+). CPU threads come from ncnn simpleomp, not libomp.
   target_link_options(enh PRIVATE "-Wl,-z,max-page-size=16384"

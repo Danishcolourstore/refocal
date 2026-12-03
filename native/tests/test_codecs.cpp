@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "enh.h"
 #include "image/decode.hpp"
 #include "image/encode.hpp"
 #include "image/jpeg.hpp"
@@ -526,6 +527,30 @@ static void test_prefixed_exif(const std::string& dir) {
   }
 }
 
+static void test_grains_retouch(const std::string& dir) {
+  // 13.1 MP, above the previous 12 MP cap. Neutral PNG export is pixel-exact.
+  const int w=4200,h=3120;
+  const std::string src=fs::join(dir,"grains-input.png");
+  const std::string out=fs::join(dir,"grains-output.png");
+  std::vector<uint8_t> row(size_t(w)*3);
+  for(size_t i=0;i<row.size();++i) row[i]=uint8_t(i%251);
+  {
+    PngWriter writer(src,w,h);
+    for(int y=0;y<h;++y) writer.write_rows(row.data(),1);
+    writer.finish();
+  }
+  CHECK(enh_grains_retouch(src.c_str(),R"({"format":"png"})",out.c_str())==ENH_OK);
+  auto result=decode_image(out);
+  CHECK(result.w==w && result.h==h);
+  if(result.w==w && result.h==h) {
+    for(int y : {0,127,128,255,256,h-1}) CHECK(std::memcmp(result.row(y),row.data(),row.size())==0);
+  }
+  result=Rgb8{};
+  CHECK(enh_grains_retouch(src.c_str(),R"({"format":"jpeg","quality":100,"local":false,"texture":0.2,"smooth":0.3})",fs::join(dir,"grains-edited.jpg").c_str())==ENH_OK);
+  const auto info=probe_image(fs::join(dir,"grains-edited.jpg"));
+  CHECK(info.w==w && info.h==h);
+}
+
 int main(int argc, char** argv) {
   std::string dir = argc > 1 ? argv[1] : "test-work-codecs";
   fs::remove_tree(dir);
@@ -538,6 +563,7 @@ int main(int argc, char** argv) {
   test_jpeg_meta(dir);
   test_prefixed_exif(dir);
   test_jpeg_quality(dir);
+  test_grains_retouch(dir);
   (void)std::printf("test_codecs: %d failures\n", fails);
   return fails ? 1 : 0;
 }

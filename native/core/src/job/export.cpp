@@ -27,7 +27,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <unistd.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <new>
 #include <cstring>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -265,5 +268,162 @@ extern "C" enh_status enh_export(enh_session* s, const char* job_dir, const char
     drop_thumbnail();
     ENH_LOGE("export: %s", e.what());
     return ENH_E_INTERNAL;
+  }
+}
+
+
+// Grains: full-resolution non-generative retouch. The decoded RGB source stays
+// in memory, but luminance/blur scratch is bounded by one overlapping tile.
+// Only one output band is held; JPEG and PNG are written directly to disk.
+namespace {
+std::vector<float> grains_blur(const std::vector<float>& src, int w, int h, int r) {
+  std::vector<float> tmp(src.size()), out(src.size());
+  const double count = 2.0 * r + 1.0;
+  auto idx = [w](int x, int y) { return size_t(y) * size_t(w) + size_t(x); };
+  for (int y = 0; y < h; ++y) {
+    double sum = 0;
+    for (int k = -r; k <= r; ++k) sum += src[idx(std::clamp(k, 0, w-1), y)];
+    for (int x = 0; x < w; ++x) {
+      tmp[idx(x,y)] = float(sum / count);
+      sum += double(src[idx(std::min(w-1,x+r+1),y)]) -
+             double(src[idx(std::max(0,x-r),y)]);
+    }
+  }
+  for (int x = 0; x < w; ++x) {
+    double sum = 0;
+    for (int k = -r; k <= r; ++k) sum += tmp[idx(x,std::clamp(k,0,h-1))];
+    for (int y = 0; y < h; ++y) {
+      out[idx(x,y)] = float(sum / count);
+      sum += double(tmp[idx(x,std::min(h-1,y+r+1))]) -
+             double(tmp[idx(x,std::max(0,y-r))]);
+    }
+  }
+  return out;
+}
+double grains_noise(uint32_t x, uint32_t y) {
+  uint32_t n = (x*73856093u) ^ (y*19349663u) ^ 83492791u;
+  n = ((n ^ (n >> 16)) * 1664525u + 1013904223u);
+  n = ((n ^ (n >> 13)) * 1664525u + 1013904223u);
+  return double(n & 0xffffu) / 32767.5 - 1.0;
+}
+}  // namespace
+
+extern "C" enh_status enh_grains_retouch(const char* input, const char* options_json,
+                                         const char* dst) {
+  if (!input || !options_json || !dst || std::string(input) == dst) return ENH_E_INVALID;
+  const std::string tmp = std::string(dst) + ".part";
+  try {
+    const auto p = nlohmann::json::parse(options_json);
+    if (!p.is_object()) fail(ENH_E_INVALID, "bad retouch options");
+    auto range = [&](const char* k, double def, double lo, double hi) {
+      const double v = p.value(k,def);
+      if (!std::isfinite(v) || v < lo || v > hi) fail(ENH_E_INVALID,"bad retouch parameter");
+      return v;
+    };
+    const double smooth=range("smooth",0,0,1), dodge=range("dodge",0,-1,1);
+    const double texture=range("texture",0,-1,1), grain=range("grain",0,0,1);
+    const double grain_size=range("grainSize",1,.5,3), radius=range("radius",.22,.05,.8);
+    const double mx=range("x",.5,0,1), my=range("y",.5,0,1);
+    const bool local=p.value("local",true);
+    const int target=p.value("grainTarget",0), quality=p.value("quality",100);
+    const std::string format=p.value("format",std::string("png"));
+    if (target<0 || target>3 || quality<60 || quality>100 ||
+        (format!="png" && format!="jpeg")) fail(ENH_E_INVALID,"bad output settings");
+    const auto header = probe_image(input);
+    // Bound the remaining full decoded source allocation. Device testing must
+    // establish lower practical limits on low-memory devices.
+    if (double(header.w)*header.h > 100e6) fail(ENH_E_LIMIT,"retouch supports up to 100 MP");
+    ImageInfo info;
+    SourceMeta source_meta;
+    const Rgb8 src=decode_image(input,&info,&source_meta);
+    if (!source_meta.alpha.empty()) fail(ENH_E_INVALID,"transparent input is not supported for retouch");
+    const int o=info.orientation, w=o>=5?src.h:src.w, h=o>=5?src.w:src.h;
+    // Read oriented pixels without allocating a second full-resolution image.
+    auto pixel=[&](int x,int y)->const uint8_t* {
+      int sx=x,sy=y;
+      switch(o) {
+        case 2: sx=src.w-1-x; break;
+        case 3: sx=src.w-1-x; sy=src.h-1-y; break;
+        case 4: sy=src.h-1-y; break;
+        case 5: sx=y; sy=x; break;
+        case 6: sx=y; sy=src.h-1-x; break;
+        case 7: sx=src.w-1-y; sy=src.h-1-x; break;
+        case 8: sx=src.w-1-y; sy=x; break;
+        default: break;
+      }
+      return src.row(sy)+size_t(sx)*3;
+    };
+    OutputMeta meta;
+    meta.icc=std::move(source_meta.icc);
+    if (!source_meta.exif.empty())
+      meta.exif=exif_rewrite(source_meta.exif.data(),source_meta.exif.size(),
+                            {w,h,p.value("keepGps",false)});
+    if (p.value("aiMarker",true)) meta.xmp=ai_marker_xmp("Grains by Colour Store");
+    const int side=std::max(w,h);
+    const int r1=std::max(1,int(std::lround(side/180.0)));
+    const int r2=std::max(2,int(std::lround(side/70.0)));
+    const int halo=(smooth!=0 || texture!=0)?r1+(smooth!=0?r2:0):0;
+    const double cell=std::max(1.0,grain_size*side/1600.0);
+    const double mask_radius=std::max(1.0,radius*std::min(w,h));
+    constexpr int tile=256, band=128;
+    constexpr double pi=3.14159265358979323846;
+    auto pump=[&](auto& writer) {
+      for (int y0=0; y0<h; y0+=band) {
+        const int rows=std::min(band,h-y0);
+        std::vector<uint8_t> out(size_t(w)*size_t(rows)*3);
+        for (int x0=0; x0<w; x0+=tile) {
+          const int cols=std::min(tile,w-x0);
+          const int ax=std::max(0,x0-halo), ay=std::max(0,y0-halo);
+          const int tw=std::min(w,x0+cols+halo)-ax, th=std::min(h,y0+rows+halo)-ay;
+          std::vector<float> luma, low, smoothed;
+          auto idx=[&](int x,int y){return size_t(y-ay)*size_t(tw)+size_t(x-ax);};
+          if (halo>0) {
+            luma.resize(size_t(tw)*size_t(th));
+            for(int y=ay;y<ay+th;++y) for(int x=ax;x<ax+tw;++x) {
+              const auto* q=pixel(x,y);
+              luma[idx(x,y)]=float(.2126*q[0]+.7152*q[1]+.0722*q[2]);
+            }
+            low=grains_blur(luma,tw,th,r1);
+            if(smooth!=0) smoothed=grains_blur(low,tw,th,r2);
+          }
+          for(int y=y0;y<y0+rows;++y) for(int x=x0;x<x0+cols;++x) {
+            const auto* q=pixel(x,y);
+            auto* d=out.data()+(size_t(y-y0)*size_t(w)+size_t(x))*3;
+            std::memcpy(d,q,3);
+            double mask=1;
+            if(local) {
+              const double dist=std::hypot(x-mx*(w-1),y-my*(h-1))/mask_radius;
+              const double t=std::clamp((1-dist)/.45,0.0,1.0);
+              mask=t*t*(3-2*t);
+            }
+            if(mask==0 || (smooth==0 && dodge==0 && texture==0 && grain==0)) continue;
+            const size_t i=idx(x,y);
+            const double l=halo>0?double(luma[i]):.2126*q[0]+.7152*q[1]+.0722*q[2];
+            const double mid=std::sin(pi*l/255);
+            const double edge=halo>0?1/(1+std::abs(l-low[i])/18):1;
+            const double s=smooth!=0?(smoothed[i]-low[i])*smooth*edge:0;
+            const double detail=texture!=0?(l-low[i])*texture*.65:0;
+            const double tone=target==1?1-l/255:target==2?mid:target==3?l/255:.35+.65*mid;
+            const double noise=grains_noise(uint32_t(x/cell),uint32_t(y/cell))*grain*18*tone;
+            const double delta=mask*(s+dodge*24*mid+detail+noise);
+            const double lo=-double(std::min({q[0],q[1],q[2]})), hi=255-double(std::max({q[0],q[1],q[2]}));
+            const int shift=int(std::lround(std::clamp(delta,lo,hi)));
+            for(int c=0;c<3;++c) d[c]=uint8_t(int(q[c])+shift);
+          }
+        }
+        writer.write_rows(out.data(),rows);
+      }
+      writer.finish();
+    };
+    if(format=="jpeg") { JpegWriter writer(tmp,w,h,quality,&meta); pump(writer); }
+    else { PngWriter writer(tmp,w,h,&meta); pump(writer); }
+    if(::rename(tmp.c_str(),dst)!=0) fail(ENH_E_IO,"retouch rename failed");
+    return ENH_OK;
+  } catch(const Error& e) {
+    ::unlink(tmp.c_str()); ENH_LOGW("grains retouch: %s",e.what()); return e.status();
+  } catch(const std::bad_alloc&) {
+    ::unlink(tmp.c_str()); return ENH_E_OOM;
+  } catch(const std::exception& e) {
+    ::unlink(tmp.c_str()); ENH_LOGW("grains retouch: %s",e.what()); return ENH_E_INTERNAL;
   }
 }

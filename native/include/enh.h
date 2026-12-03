@@ -187,6 +187,9 @@ void enh_job_destroy(enh_job* j);
 enh_status enh_export(enh_session* s, const char* job_dir, const char* output_json,
                       const char* dst_path, char** out_json);
 
+/* Grains full-size, tiled, non-generative retouch export (JPEG/PNG). */
+enh_status enh_grains_retouch(const char* input, const char* options_json, const char* dst);
+
 /* ---- looks (FR-LOOK-001..004, ADR-0012 amendment 0.8) ----
  * enh_export's "look" ({"id":"pastel","amount":0.8,"leaks":true}) is applied after the strength
  * blend. The editor previews it with the same data: */

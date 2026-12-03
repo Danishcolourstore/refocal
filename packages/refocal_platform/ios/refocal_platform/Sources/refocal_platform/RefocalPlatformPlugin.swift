@@ -1,10 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 import Flutter
 import UIKit
+import Photos
+import PhotosUI
+import UniformTypeIdentifiers
 
-// TODO(iOS, needs a Mac): PHPickerViewController for pickImages, PHPhotoLibrary for saveToGallery.
-// Not compiled or tested yet; getDirs only.
-public class RefocalPlatformPlugin: NSObject, FlutterPlugin, RefocalPlatformApi {
+// Grains iOS photo and file integration. Requires device validation.
+public class RefocalPlatformPlugin: NSObject, FlutterPlugin, RefocalPlatformApi, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+  private var photoCompletion: CheckedContinuation<[PHPickerResult], Error>?
+  private var documentCompletion: CheckedContinuation<URL?, Error>?
+
+  @MainActor private func presenter() throws -> UIViewController {
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+    guard var vc = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+      throw PigeonError(code: "no_window", message: "Open Grains before importing or exporting", details: nil)
+    }
+    while let next = vc.presentedViewController { vc = next }
+    return vc
+  }
+
+  @MainActor private func choosePhotos(_ count: Int) async throws -> [PHPickerResult] {
+    guard photoCompletion == nil && documentCompletion == nil else { throw PigeonError(code: "busy", message: "A picker is already open", details: nil) }
+    let vc = try presenter()
+    var config = PHPickerConfiguration(photoLibrary: .shared())
+    config.filter = .images
+    config.selectionLimit = max(1, min(count, 100))
+    config.preferredAssetRepresentationMode = .current
+    let picker = PHPickerViewController(configuration: config)
+    picker.delegate = self
+    return try await withCheckedThrowingContinuation { c in
+      photoCompletion = c
+      vc.present(picker, animated: true)
+    }
+  }
+
+  public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    let c = photoCompletion; photoCompletion = nil; c?.resume(returning: results)
+  }
+
+  @MainActor private func chooseDocument(_ picker: UIDocumentPickerViewController) async throws -> URL? {
+    guard photoCompletion == nil && documentCompletion == nil else { throw PigeonError(code: "busy", message: "A picker is already open", details: nil) }
+    let vc = try presenter()
+    picker.delegate = self
+    return try await withCheckedThrowingContinuation { c in
+      documentCompletion = c
+      vc.present(picker, animated: true)
+    }
+  }
+
+  public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    let c = documentCompletion; documentCompletion = nil; c?.resume(returning: urls.first)
+  }
+  public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    let c = documentCompletion; documentCompletion = nil; c?.resume(returning: nil)
+  }
+
   public static func register(with registrar: FlutterPluginRegistrar) {
     RefocalPlatformApiSetup.setUp(binaryMessenger: registrar.messenger(), api: RefocalPlatformPlugin())
   }
@@ -27,19 +78,69 @@ public class RefocalPlatformPlugin: NSObject, FlutterPlugin, RefocalPlatformApi 
   func lastExitReason() throws -> String? { nil }  // iOS has no exit reason API: unknown
 
   func pickImages(inboxDir: String, maxCount: Int64) async throws -> PickedImages {
-    throw PigeonError(code: "unimplemented", message: "pickImages is not implemented on iOS yet", details: nil)
+    let results = try await choosePhotos(Int(maxCount))
+    let dir = URL(fileURLWithPath: inboxDir, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var images: [PickedImage] = []
+    var failed: Int64 = 0
+    for result in results {
+      let provider = result.itemProvider
+      guard let type = provider.registeredTypeIdentifiers.first(where: {
+        UTType($0)?.conforms(to: .image) == true
+      }) else { failed += 1; continue }
+      do {
+        let photo: PickedImage = try await withCheckedThrowingContinuation { c in
+          provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+            do {
+              guard let url = url else { throw error ?? CocoaError(.fileReadUnknown) }
+              let fm = FileManager.default
+              let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+              guard bytes > 0 && bytes <= 200 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+              let ext = url.pathExtension.isEmpty ? (UTType(type)?.preferredFilenameExtension ?? "img") : url.pathExtension
+              let dst = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+              try fm.copyItem(at: url, to: dst)
+              c.resume(returning: PickedImage(path: dst.path, sizeBytes: Int64(bytes),
+                displayName: provider.suggestedName ?? url.lastPathComponent, mimeType: UTType(type)?.preferredMIMEType))
+            } catch { c.resume(throwing: error) }
+          }
+        }
+        images.append(photo)
+      } catch { failed += 1 }
+    }
+    return PickedImages(images: images, failed: failed, failure: failed > 0 ? "limit" : nil)
   }
 
   func pickFile(dstDir: String, maxBytes: Int64) async throws -> String? {
-    throw PigeonError(code: "unimplemented", message: "pickFile is not implemented on iOS yet", details: nil)
+    let url = try await chooseDocument(UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true))
+    guard let url = url else { return nil }
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    guard bytes > 0 && Int64(bytes) <= maxBytes else { throw CocoaError(.fileReadTooLarge) }
+    let dir = URL(fileURLWithPath: dstDir, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let dst = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+    try FileManager.default.copyItem(at: url, to: dst)
+    return dst.path
   }
 
   func saveToGallery(path: String, displayName: String, mimeType: String) async throws -> String {
-    throw PigeonError(code: "unimplemented", message: "saveToGallery is not implemented on iOS yet", details: nil)
+    let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard status == .authorized || status == .limited else {
+      throw PigeonError(code: "permission", message: "Allow Grains to add photos in Settings", details: nil)
+    }
+    try await PHPhotoLibrary.shared().performChanges {
+      let request = PHAssetCreationRequest.forAsset()
+      let options = PHAssetResourceCreationOptions()
+      options.originalFilename = displayName
+      request.addResource(with: .photo, fileURL: URL(fileURLWithPath: path), options: options)
+    }
+    return "photos:\(displayName)"
   }
 
   func saveToFile(path: String, displayName: String, mimeType: String) async throws -> String? {
-    throw PigeonError(code: "unimplemented", message: "saveToFile is not implemented on iOS yet", details: nil)
+    let picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: path)], asCopy: true)
+    return try await chooseDocument(picker)?.absoluteString
   }
 
   func heicSupported() throws -> Bool {
@@ -53,11 +154,20 @@ public class RefocalPlatformPlugin: NSObject, FlutterPlugin, RefocalPlatformApi 
   }
 
   func openUrl(url: String) throws {
-    throw PigeonError(code: "unimplemented", message: "openUrl is not implemented on iOS yet", details: nil)
+    guard let link = URL(string: url), ["https", "http"].contains(link.scheme ?? "") else {
+      throw PigeonError(code: "invalid_url", message: "Invalid web address", details: nil)
+    }
+    DispatchQueue.main.async { UIApplication.shared.open(link) }
   }
 
   func shareFile(path: String, mimeType: String, chooserTitle: String) throws {
-    throw PigeonError(code: "unimplemented", message: "shareFile is not implemented on iOS yet", details: nil)
+    Task { @MainActor in
+      guard let vc = try? presenter() else { return }
+      let sheet = UIActivityViewController(activityItems: [URL(fileURLWithPath: path)], applicationActivities: nil)
+      sheet.popoverPresentationController?.sourceView = vc.view
+      sheet.popoverPresentationController?.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
+      vc.present(sheet, animated: true)
+    }
   }
 
   // FR-SHARE-003: the Share Extension (App Group inbox) comes with the iOS build.

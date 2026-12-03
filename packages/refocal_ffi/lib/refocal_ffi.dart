@@ -37,6 +37,24 @@ class RefocalNative {
 
   String get version => _b.enh_version().cast<Utf8>().toDartString();
 
+  /// Grains: retouch the original photo and stream a full-size JPEG/PNG on a worker.
+  Future<void> retouchOriginal(String input, String output, Map<String, Object?> options) {
+    final libPath = _libPath;
+    final json = jsonEncode(options);
+    return Isolate.run(() {
+      final fn = RefocalNative._open(libPath).lookupFunction<
+        Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>),
+        int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)
+      >('enh_grains_retouch');
+      final i = input.toNativeUtf8(), o = output.toNativeUtf8(), p = json.toNativeUtf8();
+      try {
+        RefocalNative._check(fn(i, p, o), 'retouch_original');
+      } finally {
+        malloc..free(i)..free(o)..free(p);
+      }
+    });
+  }
+
   /// Throws [EnhException] (signature: mismatch; io; invalid hex) unless [path] has the
   /// SHA-256 [sha256Hex]. Streams the file on a helper isolate (packs are up to ~190 MB).
   Future<void> verifyFile(String path, String sha256Hex) {
