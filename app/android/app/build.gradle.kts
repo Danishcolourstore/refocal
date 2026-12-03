@@ -96,6 +96,8 @@ flutter {
 }
 
 dependencies {
+    // Experimental on-device ABPN (standalone Interpreter, no cloud inference).
+    implementation("com.google.ai.edge.litert:litert:1.4.1")
     // The self-updater's async Pigeon API (the plugin has it too, at the same version).
     "githubImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

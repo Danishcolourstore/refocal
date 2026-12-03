@@ -38,6 +38,7 @@ class PhotoAnalysis {
     required this.largestFacePx,
     required this.detector,
     this.boxes = const [],
+    this.landmarks = const [],
     this.jpegQuality = 0,
     this.effScale = 1,
   });
@@ -64,6 +65,8 @@ class PhotoAnalysis {
         largestFacePx: largest,
         detector: detector,
         boxes: [for (final b in boxes) FaceBox.fromJson(b)],
+        landmarks: ((j['faces'] as Map)['landmarks'] as List? ?? const [])
+            .map((v) => (v as List).map((n) => (n as num).toDouble()).toList()).toList(),
         jpegQuality: switch (j['jpeg_quality']) {
           null => 0,
           final int q when q >= 0 && q <= 100 => q,
@@ -91,6 +94,7 @@ class PhotoAnalysis {
 
   /// The faces a job restores, largest first (FR-FACE-007).
   final List<FaceBox> boxes;
+  final List<List<double>> landmarks;
 
   /// S9: the JPEG quality of the photo's quantization table; 0 when it is not a JPEG.
   final int jpegQuality;

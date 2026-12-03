@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bootstrap/engine.dart';
 import '../../bootstrap/settings.dart';
@@ -20,6 +21,10 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   Directory? _dir;
   ui.Image? _before,_after;
   String? _proxyPath;
+  String? _aiMap;
+  Map<String,double> _aiRect={};
+  static const _abpn=MethodChannel('colourstore/abpn');
+  Map<String,Object?> get _skinOptions => _aiMap==null ? {'smooth':0.0} : {'smooth':0.0,'aiMap':_aiMap!,'aiStrength':_smooth,..._aiRect};
   Timer? _previewTimer;
   bool _rendering=false;
   int _revision=0,_renderedRevision=0,_photoEpoch=0;
@@ -76,7 +81,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       _previewTimer?.cancel();
       _photoEpoch++;
       setState((){_dir=temp;_path=path;_before=image;_after=null;_proxyPath=proxy;_w=w;_h=h;
-        _smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_radius=.22;_roughness=.5;_x=.5;_y=.5;_tab=0;
+        _aiMap=null;_aiRect={};_smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_radius=.22;_roughness=.5;_x=.5;_y=.5;_tab=0;
         _target=0;_local=true;_original=false;_revision=0;_renderedRevision=0;});
       _disposeAfterFrame(previousBefore);
       _disposeAfterFrame(previousAfter);
@@ -125,7 +130,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     final dir=_dir!;
     final output=File('${dir.path}/native-preview-$revision.png');
     final options=<String,dynamic>{
-      'smooth':_smooth,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,'grain':_grain,
+      ..._skinOptions,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,'grain':_grain,
       'grainSize':_size,'grainTarget':_target,'local':_local,
       'x':_x,'y':_y,'radius':_radius,'format':'png',
     };
@@ -167,7 +172,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
         final name='Grains_Retouch_${DateTime.now().millisecondsSinceEpoch}.${jpeg?'jpg':'png'}';
         export=File('${_dir!.path}/$name');
         await engine.native.retouchOriginal(_path!,export.path,{
-          'smooth':_smooth,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,'grain':_grain,
+          ..._skinOptions,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,'grain':_grain,
           'grainSize':_size,'grainTarget':_target,'local':_local,
           'x':_x,'y':_y,'radius':_radius,'quality':100,
           'format':jpeg?'jpeg':'png','keepGps':settings.keepGps,
@@ -180,6 +185,30 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     } finally {
       if(export!=null) {try {await export.delete();} on FileSystemException {}}
       if(mounted) { setState(()=>_busy=false); _schedulePreview(); }
+    }
+  }
+  Future<void> _prepareAI() async {
+    if(!Platform.isAndroid || _proxyPath==null || _busy || _rendering) return;
+    setState((){_busy=true;_error=null;});
+    final dir=_dir!;
+    final mapPath='${dir.path}/abpn-map.f32';
+    try {
+      final engine=await ref.read(engineProvider.future);
+      final a=await engine.session.analyze(_proxyPath!);
+      if(a.boxes.isEmpty || a.landmarks.isEmpty) throw StateError('No suitable face detected. Try a closer portrait.');
+      final b=a.boxes.first;
+      final rect=await _abpn.invokeMapMethod<String,dynamic>('prepare',{
+        'input':_proxyPath!, 'output':mapPath,
+        'box':b.toJson(), 'landmarks':a.landmarks.first,
+      });
+      if(rect==null || !await File(mapPath).exists()) throw StateError('No model result');
+      final values=<String,double>{for(final k in ['aiX','aiY','aiW','aiH']) k:(rect[k] as num).toDouble()};
+      if(!mounted)return;
+      setState((){_aiMap=mapPath;_aiRect=values;_smooth=.4;_revision++;_original=false;});
+    } catch(e) {
+      if(mounted)setState(()=>_error='AI skin: $e');
+    } finally {
+      if(mounted){setState(()=>_busy=false);_schedulePreview(immediate:true);}
     }
   }
   Future<void> _inspect() async {
@@ -195,7 +224,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       final crop=<String,dynamic>{'format':'png','inspectSide':side,'inspectX':_x,'inspectY':_y};
       await engine.native.retouchOriginal(_path!,before.path,crop);
       await engine.native.retouchOriginal(_path!,after.path,{
-        ...crop,'smooth':_smooth,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,
+        ...crop,..._skinOptions,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,
         'grain':_grain,'grainSize':_size,'grainTarget':_target,'local':_local,'x':_x,'y':_y,'radius':_radius,
       });
       final first=await _decode(before.path,preview:false);
@@ -264,7 +293,6 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
               }),
               child:Stack(fit:StackFit.expand,children:[
                 RawImage(image:_original?_before:(_after??_before),fit:BoxFit.fill),
-                if(_tab==0 && _local && !_original) IgnorePointer(child:CustomPaint(painter:_AreaPainter(_x,_y,_radius))),
               ]),
             )));
           })),
@@ -286,9 +314,10 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
             ],selected:{_tab},onSelectionChanged:_busy?null:(v)=>setState(()=>_tab=v.first)),
             const SizedBox(height:12),
             if(_tab==0)...[
-              const Text('Tap the photograph to select a skin area. Manual selection; inspect edges before export.',style:TextStyle(fontSize:12,color:Colors.white70)),
-              _slider('Area radius',_radius,(v)=>_radius=v,min:.05,max:.8),
-              _slider('Even tone',_smooth,(v)=>_smooth=v),
+              const Text('Experimental Alibaba AI · main face, cheek areas only. Inspect at 100% before saving.',style:TextStyle(fontSize:12,color:Colors.white70)),
+              if(_aiMap==null) FilledButton(onPressed:(_busy||_rendering||!Platform.isAndroid)?null:_prepareAI,child:const Text('Analyse skin locally')),
+              if(_aiMap!=null) _slider('AI skin strength',_smooth,(v)=>_smooth=v),
+              const Text('No whitening or face reconstruction. Jewellery and makeup protection is not validated; automatic healing is not included.',style:TextStyle(fontSize:12,color:Colors.white70)),
             ],
             if(_tab==1)...[
               _slider('Colour noise',_clean,(v)=>_clean=v),

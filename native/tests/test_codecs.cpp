@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 // Codecs and metadata (ADR-0003, ADR-0018): metaio EXIF rewrite in both byte orders, the AI
 // marker, PNG/WebP decoding (alpha, 16-bit, animation, eXIf/iCCP/EXIF chunks), format sniffing,
 // SEC-INP-002 limits, and JPEG metadata round trips. Malformed EXIF must never crash (ASan).
@@ -603,6 +604,43 @@ static void test_grains_finish(const std::string& dir) {
   CHECK(whole.px!=src.px);
 }
 
+static void test_abpn_blend(const std::string& dir) {
+  const int w=700,h=600;
+  std::vector<uint8_t> pixels(size_t(w)*h*3,100);
+  const auto input=fs::join(dir,"abpn-input.png"), map=fs::join(dir,"abpn-map.f32");
+  { PngWriter writer(input,w,h); writer.write_rows(pixels.data(),h); writer.finish(); }
+  std::vector<float> blend(512*512*3,.5f);
+  for(int y=100;y<400;++y) for(int x=100;x<400;++x) for(int c=0;c<3;++c)
+    blend[(size_t(y)*512+x)*3+c]=.6f;
+  fs::write_atomic(map,blend.data(),blend.size()*sizeof(float));
+  nlohmann::json options={{"format","png"},{"aiMap",map},{"aiStrength",1},{"aiX",.25},{"aiY",.25},{"aiW",.5},{"aiH",.5}};
+  const auto full=fs::join(dir,"abpn-full.png"), crop=fs::join(dir,"abpn-crop.png");
+  CHECK(enh_grains_retouch(input.c_str(),options.dump().c_str(),full.c_str())==ENH_OK);
+  const auto out=decode_image(full);
+  CHECK(out.w==w && out.h==h);
+  if(out.w==w && out.h==h) {
+    CHECK(out.row(300)[350*3]>100);
+    CHECK(out.row(300)[350*3]<=112);
+    bool same=true;
+    for(int y=0;y<h;++y) for(int x=0;x<w;++x)
+      if(x<175 || x>=525 || y<150 || y>=450)
+        same=same && std::memcmp(out.row(y)+x*3,pixels.data()+(size_t(y)*w+x)*3,3)==0;
+    CHECK(same);
+  }
+  options["inspectSide"]=256;
+  CHECK(enh_grains_retouch(input.c_str(),options.dump().c_str(),crop.c_str())==ENH_OK);
+  const auto small=decode_image(crop);
+  if(small.w==256 && small.h==256 && out.w==w && out.h==h) {
+    bool same=true;
+    for(int y=0;y<256;++y)
+      same=same && std::memcmp(small.row(y),out.row(y+172)+size_t(222)*3,256*3)==0;
+    CHECK(same);
+  } else CHECK(false);
+  options.erase("inspectSide"); options["aiStrength"]=0;
+  CHECK(enh_grains_retouch(input.c_str(),options.dump().c_str(),crop.c_str())==ENH_OK);
+  CHECK(decode_image(crop).px==pixels);
+}
+
 int main(int argc, char** argv) {
   std::string dir = argc > 1 ? argv[1] : "test-work-codecs";
   fs::remove_tree(dir);
@@ -617,6 +655,7 @@ int main(int argc, char** argv) {
   test_jpeg_quality(dir);
   test_grains_retouch(dir);
   test_grains_finish(dir);
+  test_abpn_blend(dir);
   (void)std::printf("test_codecs: %d failures\n", fails);
   return fails ? 1 : 0;
 }

@@ -1,7 +1,7 @@
 name: refocal
 description: "Grains by Colour Store: on-device photo enhancement."
 publish_to: none
-version: 1.1.0+21
+version: 1.1.0+22
 resolution: workspace
 
 environment:

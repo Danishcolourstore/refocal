@@ -300,6 +300,7 @@ nlohmann::json analyze_image(enh_session& s, const std::string& path,
     const auto found = find_faces(*det, img);  // the faces a job would restore, largest first
     float largest = 0;
     nlohmann::json boxes = nlohmann::json::array();
+    nlohmann::json landmarks = nlohmann::json::array();
     for (const Face& f : found) {
       largest = std::max(largest, std::max(f.w, f.h));
       // A face at the edge has its box partly outside the photo: the part inside is listed
@@ -308,11 +309,12 @@ nlohmann::json analyze_image(enh_session& s, const std::string& path,
       const float x1 = std::clamp(f.x + f.w, 0.f, float(w)),
                   y1 = std::clamp(f.y + f.h, 0.f, float(h));
       boxes.push_back({std::round(x0), std::round(y0), std::round(x1 - x0), std::round(y1 - y0)});
+      landmarks.push_back(std::vector<float>(f.lm,f.lm+10));
     }
     faces = {{"count", found.size()},
              {"largest_px", int(largest)},
              {"detector", true},
-             {"boxes", boxes}};
+             {"boxes", boxes}, {"landmarks", landmarks}};
   }
   return {{"schema", 1},
           {"width", w},

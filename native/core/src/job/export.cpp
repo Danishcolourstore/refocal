@@ -333,6 +333,21 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     const double texture=range("texture",0,-1,1), grain=range("grain",0,0,1);
     const double clean=range("clean",0,0,1), sharpen=range("sharpen",0,0,1);
     const double roughness=range("roughness",.5,0,1);
+    const double aiStrength=range("aiStrength",0,0,1);
+    const std::string aiPath=p.value("aiMap",std::string());
+    constexpr int mapSide=512;
+    std::vector<float> ai;
+    const double aiX=range("aiX",0,0,1),aiY=range("aiY",0,0,1);
+    const double aiW=range("aiW",1,.001,1),aiH=range("aiH",1,.001,1);
+    if(aiStrength>0) {
+      if(aiPath.empty() || aiX+aiW>1.000001 || aiY+aiH>1.000001)
+        fail(ENH_E_INVALID,"missing or invalid ABPN map");
+      ai.resize(size_t(mapSide)*mapSide*3);
+      if(fs::file_size(aiPath)!=int64_t(ai.size()*sizeof(float)))
+        fail(ENH_E_INVALID,"invalid ABPN map length");
+      fs::read_exact(aiPath,ai.data(),ai.size()*sizeof(float));
+      for(float v:ai) if(!std::isfinite(v)||v<0||v>1) fail(ENH_E_INVALID,"invalid ABPN map values");
+    }
     const double grain_size=range("grainSize",1,.5,3), radius=range("radius",.22,.05,.8);
     const double mx=range("x",.5,0,1), my=range("y",.5,0,1);
     const bool local=p.value("local",true);
@@ -374,7 +389,7 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     const int proxy = p.value("proxyMaxSide", 0);
     if (proxy != 0) {
       if (proxy < 64 || proxy > 2048 || format != "png" ||
-          smooth != 0 || dodge != 0 || texture != 0 || grain != 0 || clean != 0 || sharpen != 0)
+          smooth != 0 || dodge != 0 || texture != 0 || grain != 0 || clean != 0 || sharpen != 0 || aiStrength != 0)
         fail(ENH_E_INVALID, "invalid neutral preview proxy");
       Rgb8 preview;
       if (std::max(w,h) <= proxy) {
@@ -449,7 +464,7 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
               const double t=std::clamp((1-dist)/.45,0.0,1.0);
               mask=t*t*(3-2*t);
             }
-            if(smooth==0 && dodge==0 && texture==0 && grain==0 && clean==0 && sharpen==0) continue;
+            if(smooth==0 && dodge==0 && texture==0 && grain==0 && clean==0 && sharpen==0 && aiStrength==0) continue;
             const size_t i=idx(x,y);
             const double l=halo>0?double(luma[i]):.2126*q[0]+.7152*q[1]+.0722*q[2];
             const double mid=std::sin(pi*l/255);
@@ -485,7 +500,27 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
               const double coarse=grains_field(x+.5,y+.5,cell*1.9,0x2b617ac3u);
               noise=grain*8*tone*((1-roughness*.6)*fine+roughness*.6*coarse);
             }
-            const double delta=mask*(s+dodge*24*mid+detail)+sharp+noise;
+            double aiDelta=0;
+            if(!ai.empty()) {
+              const double u=((x+.5)/w-aiX)/aiW, v=((y+.5)/h-aiY)/aiH;
+              if(u>=0 && u<1 && v>=0 && v<1) {
+                const double gx=std::clamp(u*mapSide-.5,0.0,double(mapSide-1));
+                const double gy=std::clamp(v*mapSide-.5,0.0,double(mapSide-1));
+                const int mx0=int(gx),my0=int(gy),mx1=std::min(mx0+1,mapSide-1),my1=std::min(my0+1,mapSide-1);
+                const double fx=gx-mx0,fy=gy-my0;
+                const double weights[3]={.2126,.7152,.0722};
+                for(int c=0;c<3;++c) {
+                  auto at=[&](int a,int b){return double(ai[(size_t(b)*mapSide+a)*3+c]);};
+                  const double mg=(at(mx0,my0)*(1-fx)+at(mx1,my0)*fx)*(1-fy)+(at(mx0,my1)*(1-fx)+at(mx1,my1)*fx)*fy;
+                  const double z=q[c]/255.0;
+                  // ABPN blend-layer curve, constrained to a common-channel shift.
+                  // Keep original high-resolution texture; no generated face pixels.
+                  aiDelta+=weights[c]*2*(mg-.5)*z*(1-z)*255;
+                }
+                aiDelta=std::clamp(aiDelta,-12.0,12.0)*aiStrength;
+              }
+            }
+            const double delta=mask*(s+dodge*24*mid+detail)+sharp+noise+aiDelta;
             const double lo=-double(std::min({q[0],q[1],q[2]})),hi=255-double(std::max({q[0],q[1],q[2]}));
             const double shift=std::clamp(delta,lo,hi);
             for(int c=0;c<3;++c) d[c]=uint8_t(std::lround(std::clamp(q[c]+shift+chroma[c],0.0,255.0)));
