@@ -41,6 +41,11 @@ jobs:
           python3 -m venv /tmp/abpn-venv
           /tmp/abpn-venv/bin/pip install --disable-pip-version-check ai-edge-litert==1.4.0 numpy==1.26.4
           /tmp/abpn-venv/bin/python tools/models/abpn_smoke.py
+      - name: Verify blemish detector and skin segmenter; export and execute original Alibaba inpainter
+        run: |
+          /tmp/abpn-venv/bin/pip install --disable-pip-version-check torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          /tmp/abpn-venv/bin/pip install --disable-pip-version-check onnx==1.17.0 onnxruntime==1.21.0
+          /tmp/abpn-venv/bin/python tools/models/abpn_heal_smoke.py
       - name: Build pinned toolchain
         run: docker build -t refocal-rebuilder:personal --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" tools/rebuilder
       - name: Build unsigned ARM64 APK
@@ -86,10 +91,10 @@ jobs:
           cd personal-dist
           sha256sum REFINE.apk > SHA256SUMS.txt
           rm -f personal-signing.p12
-          7z a -tzip -mem=AES256 "-p$PERSONAL_APK_PASSWORD" Grains-ABPN.zip REFINE.apk SHA256SUMS.txt
+          7z a -tzip -mem=AES256 "-p$PERSONAL_APK_PASSWORD" Grains-ABPN-Heal.zip REFINE.apk SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Grains-ABPN-encrypted
-          path: personal-dist/Grains-ABPN.zip
+          name: Grains-ABPN-Heal-encrypted
+          path: personal-dist/Grains-ABPN-Heal.zip
           retention-days: 7
           if-no-files-found: error

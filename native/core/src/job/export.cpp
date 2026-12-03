@@ -364,6 +364,26 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     const Rgb8 src=decode_image(input,&info,&source_meta);
     if (!source_meta.alpha.empty()) fail(ENH_E_INVALID,"transparent input is not supported for retouch");
     const int o=info.orientation, w=o>=5?src.h:src.w, h=o>=5?src.w:src.h;
+    struct HealPatch { int x,y,w,h; std::vector<int16_t> delta; };
+    std::vector<HealPatch> healing;
+    if(p.contains("healPatches")) {
+      const auto& list=p.at("healPatches");
+      if(!list.is_array() || list.size()>16) fail(ENH_E_INVALID,"bad heal patch list");
+      for(const auto& j:list) {
+        HealPatch t{j.at("x").get<int>(),j.at("y").get<int>(),j.at("w").get<int>(),j.at("h").get<int>(),{}};
+        if(t.x<0 || t.y<0 || t.w<1 || t.h<1 || t.w>512 || t.h>512 || t.x>w-t.w || t.y>h-t.h)
+          fail(ENH_E_INVALID,"bad heal patch bounds");
+        for(const auto& a:healing)
+          if(t.x<a.x+a.w && a.x<t.x+t.w && t.y<a.y+a.h && a.y<t.y+t.h)
+            fail(ENH_E_INVALID,"overlapping heal patches");
+        t.delta.resize(size_t(t.w)*size_t(t.h)*3);
+        const auto path=j.at("path").get<std::string>();
+        if(fs::file_size(path)!=int64_t(t.delta.size()*sizeof(int16_t))) fail(ENH_E_INVALID,"bad heal patch length");
+        fs::read_exact(path,t.delta.data(),t.delta.size()*sizeof(int16_t));
+        for(auto v:t.delta) if(v<-255 || v>255) fail(ENH_E_INVALID,"bad heal delta");
+        healing.push_back(std::move(t));
+      }
+    }
     // Read oriented pixels without allocating a second full-resolution image.
     auto pixel=[&](int x,int y)->const uint8_t* {
       int sx=x,sy=y;
@@ -389,7 +409,7 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     const int proxy = p.value("proxyMaxSide", 0);
     if (proxy != 0) {
       if (proxy < 64 || proxy > 2048 || format != "png" ||
-          smooth != 0 || dodge != 0 || texture != 0 || grain != 0 || clean != 0 || sharpen != 0 || aiStrength != 0)
+          smooth != 0 || dodge != 0 || texture != 0 || grain != 0 || clean != 0 || sharpen != 0 || aiStrength != 0 || !healing.empty())
         fail(ENH_E_INVALID, "invalid neutral preview proxy");
       Rgb8 preview;
       if (std::max(w,h) <= proxy) {
@@ -424,6 +444,16 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     const double ix=range("inspectX",.5,0,1), iy=range("inspectY",.5,0,1);
     const int ox=cropSide?std::clamp(int(std::lround(ix*(w-1)))-ow/2,0,w-ow):0;
     const int oy=cropSide?std::clamp(int(std::lround(iy*(h-1)))-oh/2,0,h-oh):0;
+    if(p.value("rawPatch",false)) {
+      if(cropSide!=576 || ow!=576 || oh!=576 || smooth!=0 || dodge!=0 || texture!=0 ||
+         grain!=0 || clean!=0 || sharpen!=0 || aiStrength!=0 || !healing.empty())
+        fail(ENH_E_INVALID,"invalid internal native crop");
+      std::vector<uint8_t> raw(size_t(ow)*size_t(oh)*3);
+      for(int y=0;y<oh;++y) for(int x=0;x<ow;++x)
+        std::memcpy(raw.data()+(size_t(y)*size_t(ow)+size_t(x))*3,pixel(ox+x,oy+y),3);
+      fs::write_atomic(dst,raw.data(),raw.size());
+      return ENH_OK;
+    }
     if(cropSide && !source_meta.exif.empty())
       meta.exif=exif_rewrite(source_meta.exif.data(),source_meta.exif.size(),{ow,oh,false});
     const int side=std::max(w,h);
@@ -463,6 +493,11 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
               const double dist=std::hypot(x-mx*(w-1),y-my*(h-1))/mask_radius;
               const double t=std::clamp((1-dist)/.45,0.0,1.0);
               mask=t*t*(3-2*t);
+            }
+            for(const auto& a:healing) if(x>=a.x && x<a.x+a.w && y>=a.y && y<a.y+a.h) {
+              const auto i=(size_t(y-a.y)*size_t(a.w)+size_t(x-a.x))*3;
+              for(size_t c=0;c<3;++c) d[c]=uint8_t(std::clamp(int(q[c])+int(a.delta[i+c]),0,255));
+              break;
             }
             if(smooth==0 && dodge==0 && texture==0 && grain==0 && clean==0 && sharpen==0 && aiStrength==0) continue;
             const size_t i=idx(x,y);
@@ -523,7 +558,7 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
             const double delta=mask*(s+dodge*24*mid+detail)+sharp+noise+aiDelta;
             const double lo=-double(std::min({q[0],q[1],q[2]})),hi=255-double(std::max({q[0],q[1],q[2]}));
             const double shift=std::clamp(delta,lo,hi);
-            for(int c=0;c<3;++c) d[c]=uint8_t(std::lround(std::clamp(q[c]+shift+chroma[c],0.0,255.0)));
+            for(int c=0;c<3;++c) d[c]=uint8_t(std::lround(std::clamp(d[c]+shift+chroma[c],0.0,255.0)));
           }
         }
         writer.write_rows(out.data(),toY-fromY);

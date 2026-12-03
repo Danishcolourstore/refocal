@@ -641,6 +641,41 @@ static void test_abpn_blend(const std::string& dir) {
   CHECK(decode_image(crop).px==pixels);
 }
 
+static void test_heal_patches(const std::string& dir) {
+  const int w=700,h=600;
+  std::vector<uint8_t> pixels(size_t(w)*size_t(h)*3);
+  for(int y=0;y<h;++y) for(int x=0;x<w;++x) for(int c=0;c<3;++c)
+    pixels[(size_t(y)*size_t(w)+size_t(x))*3+size_t(c)]=uint8_t(50+(x+y+c)%100);
+  const auto input=fs::join(dir,"heal-input.png"),raw=fs::join(dir,"heal.raw"),path=fs::join(dir,"heal-delta.i16"),out=fs::join(dir,"heal-out.png");
+  { PngWriter writer(input,w,h);writer.write_rows(pixels.data(),h);writer.finish(); }
+  const std::string crop=R"({"format":"png","rawPatch":true,"inspectSide":576,"inspectX":0.5,"inspectY":0.5})";
+  CHECK(enh_grains_retouch(input.c_str(),crop.c_str(),raw.c_str())==ENH_OK);
+  const auto data=fs::read_all(raw);
+  CHECK(data.size()==576*576*3);
+  if(data.size()==576*576*3) {
+    bool same=true;
+    for(int y=0;y<576;++y)
+      same=same && std::memcmp(data.data()+size_t(y)*576*3,pixels.data()+(size_t(y+12)*size_t(w)+62)*3,576*3)==0;
+    CHECK(same);
+  }
+  std::vector<int16_t> delta(10*12*3,7);
+  fs::write_atomic(path,delta.data(),delta.size()*sizeof(int16_t));
+  nlohmann::json patches=nlohmann::json::array({{{"x",100},{"y",200},{"w",10},{"h",12},{"path",path}}});
+  nlohmann::json opts={{"format","png"},{"healPatches",patches}};
+  CHECK(enh_grains_retouch(input.c_str(),opts.dump().c_str(),out.c_str())==ENH_OK);
+  auto im=decode_image(out);
+  CHECK(im.w==w && im.h==h);
+  if(im.w==w && im.h==h) {
+    bool same=true;
+    for(int y=0;y<h;++y) for(int x=0;x<w;++x) for(int c=0;c<3;++c) {
+      const auto i=(size_t(y)*size_t(w)+size_t(x))*3+size_t(c);
+      const int expected=pixels[i]+((x>=100&&x<110&&y>=200&&y<212)?7:0);
+      same=same && im.px[i]==expected;
+    }
+    CHECK(same);
+  }
+}
+
 int main(int argc, char** argv) {
   std::string dir = argc > 1 ? argv[1] : "test-work-codecs";
   fs::remove_tree(dir);
@@ -656,6 +691,7 @@ int main(int argc, char** argv) {
   test_grains_retouch(dir);
   test_grains_finish(dir);
   test_abpn_blend(dir);
+  test_heal_patches(dir);
   (void)std::printf("test_codecs: %d failures\n", fails);
   return fails ? 1 : 0;
 }
