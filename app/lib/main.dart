@@ -9,6 +9,7 @@ import 'bootstrap/processing.dart';
 import 'bootstrap/settings.dart';
 import 'features/about/about_page.dart';
 import 'features/editor/editor_page.dart';
+import 'features/retouch/retouch_page.dart';
 import 'features/history/history_entry_page.dart';
 import 'features/history/history_page.dart';
 import 'features/home/home_page.dart';
@@ -39,6 +40,7 @@ final _router = GoRouter(
       path: '/editor',
       builder: (_, s) => EditorPage(args: s.extra! as EditorArgs),
     ),
+    GoRoute(path: '/retouch', builder: (_, _) => const RetouchPage()),
     GoRoute(path: '/history', builder: (_, _) => const HistoryPage()),
     GoRoute(
       path: '/history/entry',

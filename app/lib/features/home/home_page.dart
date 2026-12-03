@@ -307,6 +307,11 @@ class _HomePageState extends ConsumerState<HomePage> {
                 onPressed: _picking || !ready ? null : () => _pick(several: false),
                 child: Text(l10n.homeChoosePhoto),
               ),
+              OutlinedButton.icon(
+                onPressed: _picking ? null : () => context.push('/retouch'),
+                icon: const Icon(Icons.tune),
+                label: const Text('Retouch & Texture'),
+              ),
               TextButton(
                 onPressed: _picking || !ready ? null : () => _pick(several: true),
                 child: Text(l10n.homeChooseSeveral),

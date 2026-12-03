@@ -1,0 +1,4 @@
+# REFINE Retouch & Texture — experimental V1
+Non-generative processing, separate from the original Enhance engine. Luminance frequency separation preserves the high-frequency residual; local feathered radial mask or global processing; signed dodge/burn; microcontrast; deterministic luminance-dependent grain with size and shadow/midtone/highlight targeting. All on-device. Original file is not overwritten.
+Limits: one manually positioned area applies to all current controls, not semantic skin masks or painted multi-area dodge/burn. No automatic blemish removal. Preview max 1400px, full-size PNG export up to 12 MP. Flutter image codec export does not preserve EXIF or original ICC; color accuracy is not certified. Grain preview approximate. No HOTC preset or claim of reproducing HOTC workflow. Android build and device quality testing pending.
+Unit tests: app/test/refine_retouch_test.dart. Run from app with flutter test test/refine_retouch_test.dart.
