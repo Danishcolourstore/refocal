@@ -125,6 +125,11 @@ static Rgb8 decode_impl(const std::string& path, JpegInfo* info, bool header_onl
   ji->w = int(d->cinfo.image_width);
   ji->h = int(d->cinfo.image_height);
   ji->components = d->cinfo.num_components;
+  ji->full_chroma = ji->components == 3;
+  for (int c = 0; c < ji->components; ++c) {
+    ji->full_chroma = ji->full_chroma && d->cinfo.comp_info[c].h_samp_factor == 1 &&
+                      d->cinfo.comp_info[c].v_samp_factor == 1;
+  }
   ji->orientation = orientation_of(d->cinfo);
   if (const JQUANT_TBL* t = d->cinfo.quant_tbl_ptrs[0]) {
     uint16_t q[64];
@@ -217,6 +222,13 @@ JpegWriter::JpegWriter(const std::string& path, int w, int h, int quality, const
   m.cinfo.in_color_space = JCS_RGB;
   jpeg_set_defaults(&m.cinfo);
   jpeg_set_quality(&m.cinfo, quality, TRUE);
+  // Grains professional export: retain full chroma detail at high quality.
+  if (quality >= 95) {
+    for (int c = 0; c < m.cinfo.num_components; ++c) {
+      m.cinfo.comp_info[c].h_samp_factor = 1;
+      m.cinfo.comp_info[c].v_samp_factor = 1;
+    }
+  }
   // No optimize_coding: two-pass Huffman keeps the coefficients of the whole image in memory
   // (~600 MB at 192 MP), which defeats streaming export from the BandStore.
   m.cinfo.optimize_coding = FALSE;

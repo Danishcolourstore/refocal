@@ -19,6 +19,7 @@ struct JpegInfo {
   // IJG quality 1..100 closest to the luminance quantization table (S9: the QF of the JPEG
   // cleanup pass); 0 when the file has no table 0. Approximate for non-IJG (camera) tables.
   int quality = 0;
+  bool full_chroma = false;  // all three component sampling factors are 1x1
 };
 
 // The IJG quality whose scaled standard luminance table is closest to [table] (64 entries,

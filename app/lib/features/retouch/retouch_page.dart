@@ -2,14 +2,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bootstrap/engine.dart';
 import '../../bootstrap/settings.dart';
-import 'retouch_engine.dart';
 
 class RetouchPage extends ConsumerStatefulWidget {
   const RetouchPage({super.key, this.input});
@@ -22,7 +19,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   String? _path;
   Directory? _dir;
   ui.Image? _before,_after;
-  Uint8List? _previewPixels;
+  String? _proxyPath;
   Timer? _previewTimer;
   bool _rendering=false;
   int _revision=0,_renderedRevision=0,_photoEpoch=0;
@@ -48,11 +45,12 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     _before?.dispose();
     _after?.dispose();
     final d=_dir;
-    if(d!=null && !_busy) { d.delete(recursive:true).catchError((Object _) => d); }
+    if(d!=null && !_busy && !_rendering) { d.delete(recursive:true).catchError((Object _) => d); }
     super.dispose();
   }
 
   Future<void> _pick({String? source}) async {
+    if(_busy || _rendering) return;
     setState((){_busy=true;_error=null;});
     Directory? temp;
     try {
@@ -67,19 +65,16 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
         if(picked.images.isEmpty) return;
         path=picked.images.first.path;
       }
-      final image=await _decode(path,preview:true);
-      late final Uint8List bytes;
+      final engine=await ref.read(engineProvider.future);
+      final proxy='${temp.path}/native-proxy.png';
+      await engine.native.retouchOriginal(path,proxy,{'format':'png','proxyMaxSide':1000});
+      final image=await _decode(proxy,preview:false);
       final w=image.width,h=image.height;
-      try {
-        final data=await image.toByteData(format:ui.ImageByteFormat.rawRgba);
-        if(data==null) throw StateError('Pixel decoding failed');
-        bytes=data.buffer.asUint8List(data.offsetInBytes,data.lengthInBytes);
-      } catch(_) { image.dispose(); rethrow; }
       if(!mounted) { image.dispose(); return; }
       final old=_dir, previousBefore=_before, previousAfter=_after;
       _previewTimer?.cancel();
       _photoEpoch++;
-      setState((){_dir=temp;_path=path;_before=image;_after=null;_previewPixels=bytes;_w=w;_h=h;
+      setState((){_dir=temp;_path=path;_before=image;_after=null;_proxyPath=proxy;_w=w;_h=h;
         _smooth=0;_dodge=0;_texture=0;_grain=0;_size=1;_radius=.22;_x=.5;_y=.5;
         _target=0;_local=true;_original=false;_revision=0;_renderedRevision=0;});
       _disposeAfterFrame(previousBefore);
@@ -113,35 +108,34 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   }
 
   // Coalesce rapid slider input. Never run two preview workers simultaneously.
-  // Full-size exports continue to use the existing native engine.
+  // Proxy and full-size export now call the same native retouch routine.
+  // Scale-dependent grain and native-resolution inspection still need validation.
   void _schedulePreview({bool immediate=false}) {
-    if(!mounted || _busy || _previewPixels==null || _revision==_renderedRevision || _rendering) return;
+    if(!mounted || _busy || _proxyPath==null || _revision==_renderedRevision || _rendering) return;
     if(!immediate && (_previewTimer?.isActive ?? false)) return;
     _previewTimer?.cancel();
     _previewTimer=Timer(immediate?Duration.zero:const Duration(milliseconds:90),_refreshPreview);
   }
 
   Future<void> _refreshPreview() async {
-    final rgba=_previewPixels;
-    if(!mounted || _busy || _rendering || rgba==null || _revision==_renderedRevision) return;
-    final epoch=_photoEpoch, revision=_revision, w=_w,h=_h;
-    final input=(rgba:rgba,width:w,height:h,
-      smooth:_smooth,dodge:_dodge,texture:_texture,grain:_grain,grainSize:_size,
-      grainTarget:_target,local:_local,x:_x,y:_y,radius:_radius);
+    final proxy=_proxyPath;
+    if(!mounted || _busy || _rendering || proxy==null || _revision==_renderedRevision) return;
+    final epoch=_photoEpoch, revision=_revision;
+    final dir=_dir!;
+    final output=File('${dir.path}/native-preview-$revision.png');
+    final options=<String,dynamic>{
+      'smooth':_smooth,'dodge':_dodge,'texture':_texture,'grain':_grain,
+      'grainSize':_size,'grainTarget':_target,'local':_local,
+      'x':_x,'y':_y,'radius':_radius,'format':'png',
+    };
     setState(()=>_rendering=true);
     ui.Image? result;
     bool failed=false;
     try {
-      final pixels=await compute(refineRetouch,input);
+      final engine=await ref.read(engineProvider.future);
+      await engine.native.retouchOriginal(proxy,output.path,options);
       if(!mounted || epoch!=_photoEpoch) return;
-      final buffer=await ui.ImmutableBuffer.fromUint8List(pixels);
-      ui.ImageDescriptor? desc;
-      ui.Codec? codec;
-      try {
-        desc=ui.ImageDescriptor.raw(buffer,width:w,height:h,pixelFormat:ui.PixelFormat.rgba8888);
-        codec=await desc.instantiateCodec();
-        result=(await codec.getNextFrame()).image;
-      } finally {codec?.dispose();desc?.dispose();buffer.dispose();}
+      result=await _decode(output.path,preview:false);
       if(!mounted || epoch!=_photoEpoch) return;
       final previous=_after;
       setState((){_after=result;_renderedRevision=revision;_error=null;});
@@ -152,6 +146,8 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       if(mounted && epoch==_photoEpoch) setState(()=>_error='Preview failed: $e');
     } finally {
       result?.dispose();
+      try {await output.delete();} on FileSystemException {}
+      if(!mounted) {try {await dir.delete(recursive:true);} on FileSystemException {}}
       if(mounted) {
         setState(()=>_rendering=false);
         if(!failed || epoch!=_photoEpoch || revision!=_revision) _schedulePreview(immediate:true);
@@ -160,7 +156,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   }
 
   Future<void> _export({bool jpeg=false}) async {
-    if(_path==null || _busy) return;
+    if(_path==null || _busy || _rendering) return;
     setState((){_busy=true;_error=null;});
     File? export;
     try {
@@ -173,7 +169,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
           'smooth':_smooth,'dodge':_dodge,'texture':_texture,'grain':_grain,
           'grainSize':_size,'grainTarget':_target,'local':_local,
           'x':_x,'y':_y,'radius':_radius,'quality':100,
-          'format':jpeg?'jpeg':'png','keepGps':settings.keepGps,'aiMarker':settings.aiMarker,
+          'format':jpeg?'jpeg':'png','keepGps':settings.keepGps,
         });
         if(!mounted) return;
         final uri=await platform.saveToFile(export.path,name,jpeg?'image/jpeg':'image/png');
@@ -196,9 +192,9 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     ]);
   @override
   Widget build(BuildContext context) {
-    return PopScope(canPop:!_busy,child:Scaffold(
+    return PopScope(canPop:!_busy&&!_rendering,child:Scaffold(
       appBar:AppBar(title:const Text('grains.',style:TextStyle(fontFamily:'serif',fontSize:28)),actions:[
-        IconButton(tooltip:'Open photo',onPressed:_busy?null:_pick,icon:const Icon(Icons.add_photo_alternate_outlined)),
+        IconButton(tooltip:'Open photo',onPressed:(_busy||_rendering)?null:_pick,icon:const Icon(Icons.add_photo_alternate_outlined)),
       ]),
       body:SafeArea(top:false,child:LayoutBuilder(builder:(context,limits) {
         if(_before==null) return ListView(padding:const EdgeInsets.all(16),children:[
@@ -257,9 +253,9 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
           ])),
           const Divider(height:1),
           Padding(padding:const EdgeInsets.fromLTRB(16,8,16,8),child:Row(children:[
-            Expanded(child:FilledButton(onPressed:_busy?null:()=>_export(jpeg:true),child:const Text('Export JPEG'))),
+            Expanded(child:FilledButton(onPressed:(_busy||_rendering)?null:()=>_export(jpeg:true),child:const Text('Export JPEG'))),
             const SizedBox(width:8),
-            Expanded(child:OutlinedButton(onPressed:_busy?null:()=>_export(),child:const Text('Export PNG'))),
+            Expanded(child:OutlinedButton(onPressed:(_busy||_rendering)?null:()=>_export(),child:const Text('Export PNG'))),
           ])),
           const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Original size · JPEG 100 · PNG lossless',style:TextStyle(fontSize:11))),
         ]);

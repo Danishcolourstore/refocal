@@ -358,7 +358,38 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     if (!source_meta.exif.empty())
       meta.exif=exif_rewrite(source_meta.exif.data(),source_meta.exif.size(),
                             {w,h,p.value("keepGps",false)});
-    if (p.value("aiMarker",true)) meta.xmp=ai_marker_xmp("Grains by Colour Store");
+    // This retouch path is entirely non-generative. Do not add a synthetic-media marker.
+    // A neutral native proxy retains the source ICC and applies orientation exactly once.
+    const int proxy = p.value("proxyMaxSide", 0);
+    if (proxy != 0) {
+      if (proxy < 64 || proxy > 2048 || format != "png" ||
+          smooth != 0 || dodge != 0 || texture != 0 || grain != 0)
+        fail(ENH_E_INVALID, "invalid neutral preview proxy");
+      Rgb8 preview;
+      if (std::max(w,h) <= proxy) {
+        preview.w=w; preview.h=h;
+        preview.px.resize(size_t(w)*size_t(h)*3);
+        for (int y=0;y<h;++y) for (int x=0;x<w;++x)
+          std::memcpy(preview.row(y)+size_t(x)*3,pixel(x,y),3);
+      } else {
+        PreviewAccumulator acc;
+        acc.init(w,h,proxy);
+        std::vector<uint8_t> row(size_t(w)*3);
+        for (int y=0;y<h;++y) {
+          for (int x=0;x<w;++x) std::memcpy(row.data()+size_t(x)*3,pixel(x,y),3);
+          acc.add_rows(row.data(),y,1);
+        }
+        preview=acc.finish();
+      }
+      if (!source_meta.exif.empty())
+        meta.exif=exif_rewrite(source_meta.exif.data(),source_meta.exif.size(),
+                              {preview.w,preview.h,false});
+      PngWriter writer(tmp,preview.w,preview.h,&meta);
+      writer.write_rows(preview.px.data(),preview.h);
+      writer.finish();
+      if (::rename(tmp.c_str(),dst)!=0) fail(ENH_E_IO,"preview rename failed");
+      return ENH_OK;
+    }
     const int side=std::max(w,h);
     const int r1=std::max(1,int(std::lround(side/180.0)));
     const int r2=std::max(2,int(std::lround(side/70.0)));

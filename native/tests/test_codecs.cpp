@@ -496,6 +496,7 @@ static void test_jpeg_quality(const std::string& dir) {
     const int got = jpeg_probe(p).quality;
     if (got != q) (void)std::fprintf(stderr, "quality %d read back as %d\n", q, got);
     CHECK(got == q);
+    CHECK(jpeg_probe(p).full_chroma == (q >= 95));
   }
 }
 
@@ -547,8 +548,19 @@ static void test_grains_retouch(const std::string& dir) {
   }
   result=Rgb8{};
   CHECK(enh_grains_retouch(src.c_str(),R"({"format":"jpeg","quality":100,"local":false,"texture":0.2,"smooth":0.3})",fs::join(dir,"grains-edited.jpg").c_str())==ENH_OK);
-  const auto info=probe_image(fs::join(dir,"grains-edited.jpg"));
+  const auto edited=fs::join(dir,"grains-edited.jpg");
+  const auto info=probe_image(edited);
   CHECK(info.w==w && info.h==h);
+  CHECK(jpeg_probe(edited).full_chroma);
+  CHECK(jpeg_probe(edited).quality==100);
+  CHECK(find_app1(fs::read_all(edited), kXmpNamespace).empty());
+  const auto proxy=fs::join(dir,"grains-proxy.png");
+  CHECK(enh_grains_retouch(src.c_str(),R"({"format":"png","proxyMaxSide":1000})",proxy.c_str())==ENH_OK);
+  const auto pi=probe_image(proxy);
+  CHECK(pi.w==1000 && pi.h>0 && pi.h<=1000 && pi.orientation==1);
+  const auto proxyEdited=fs::join(dir,"grains-proxy-edited.png");
+  CHECK(enh_grains_retouch(proxy.c_str(),R"({"format":"png"})",proxyEdited.c_str())==ENH_OK);
+  CHECK(decode_image(proxy).px==decode_image(proxyEdited).px);
 }
 
 int main(int argc, char** argv) {
