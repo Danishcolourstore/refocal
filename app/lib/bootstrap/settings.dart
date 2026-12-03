@@ -17,7 +17,7 @@ class Settings {
     this.keepGps = false,
     this.aiMarker = true,
     this.format = ExportFormat.jpeg,
-    this.quality = 92,
+    this.quality = 100,
     this.languageCode,
     this.onboardingDone = false,
     this.historyEnabled = true,
@@ -192,7 +192,7 @@ class Settings {
       keepGps: j['keep_gps'] == true,
       aiMarker: j['ai_marker'] != false,
       format: ExportFormat.values.asNameMap()[j['format']] ?? ExportFormat.jpeg,
-      quality: ((j['quality'] as num?)?.toInt() ?? 92).clamp(
+      quality: ((j['quality'] as num?)?.toInt() ?? 100).clamp(
         ExportFormat.minQuality,
         ExportFormat.maxQuality,
       ),

@@ -224,8 +224,8 @@ class _HomePageState extends ConsumerState<HomePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('REFINE', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: 5)),
-              Text('BY COLOUR STORE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w400, letterSpacing: 1.1, color: Color(0xFFB7B7B7))),
+              Text('grains.', style: TextStyle(fontFamily: 'serif', fontSize: 30, fontWeight: FontWeight.w400, height: 1)),
+              Text('COLOUR STORE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w400, letterSpacing: 1.1, color: Color(0xFFB7B7B7))),
             ],
           ),
         ),
@@ -238,7 +238,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         ],
       ),
       body: engine.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: Text('grains.', style: TextStyle(fontFamily: 'serif', fontSize: 54, fontWeight: FontWeight.w400))),
         error: (e, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -276,28 +276,29 @@ class _HomePageState extends ConsumerState<HomePage> {
               for (final j in jobs) _JobTile(job: j, onOpen: _openEditor, onDiscard: _discard),
               const SizedBox(height: 16),
             ],
-            const _Recent(),
             // 06 §6: an empty screen says what to do, in one line.
             if (empty && e.modelReady) ...[
               const SizedBox(height: 24),
-              Text('Your photographic workspace', style: Theme.of(context).textTheme.headlineSmall),
+              Text('Import a photograph', style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 6),
-              const Text('Enhance detail. Refine skin. Preserve character.', style: TextStyle(color: Color(0xFFB7B7B7))),
+              const Text('Upscale or retouch. Keep your original photograph.', style: TextStyle(color: Color(0xFFB7B7B7))),
               const SizedBox(height: 24),
             ],
             _WorkspaceCard(
               icon: Icons.auto_awesome_outlined,
-              title: 'Enhance & Restore',
-              subtitle: 'Resolution, clarity and optional face recovery',
+              title: 'Upscale & Enhance',
+              subtitle: 'Original size, 2× or 4× · detail and noise reduction',
               onTap: _picking || !ready ? null : () => _pick(several: false),
             ),
             const SizedBox(height: 12),
             _WorkspaceCard(
               icon: Icons.tune,
-              title: 'Retouch & Texture',
-              subtitle: 'Frequency separation, dodge & burn and film grain',
+              title: 'Retouch',
+              subtitle: 'Skin tone, texture and local adjustments',
               onTap: _picking ? null : () => context.push('/retouch'),
             ),
+            const SizedBox(height: 24),
+            const _Recent(),
           ],
         ),
       ),
@@ -310,7 +311,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             children: [
               TextButton(
                 onPressed: _picking || !ready ? null : () => _pick(several: true),
-                child: Text(l10n.homeChooseSeveral),
+                child: const Text('Import multiple photographs'),
               ),
             ],
           ),
@@ -329,7 +330,7 @@ class _WorkspaceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c=Theme.of(context).colorScheme;
     return Material(
-      color: const Color(0xFF202020),
+      color: const Color(0xFF101010),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFF353535))),
       child: InkWell(
         onTap: onTap,

@@ -63,7 +63,7 @@ class ResultSaver {
     final entryId = newId();
     final preview = await history?.previewPathFor(entryId);
     await Directory(engine.exportDir).create(recursive: true);
-    final name = 'Refocal_${r.jobId}.${format.extension}';
+    final name = 'Grains_${r.jobId}.${format.extension}';
     final tmp = '${engine.exportDir}/$name';
     String? uri;
     try {
@@ -140,7 +140,7 @@ extension ResultSharing on ResultSaver {
       output = OutputSpec(ExportFormat.jpeg, quality: output.quality ?? settings.quality);
     }
     final dir = await Directory('${engine.dirs.cache}/share').create(recursive: true);
-    final path = '${dir.path}/Refocal_${r.jobId}.${output.format.extension}';
+    final path = '${dir.path}/Grains_${r.jobId}.${output.format.extension}';
     try {
       await _encode(r, path, output, strength: strength, look: look);
     } catch (e, stack) {

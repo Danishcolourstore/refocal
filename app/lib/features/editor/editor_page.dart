@@ -56,7 +56,7 @@ class EditorPage extends ConsumerStatefulWidget {
 }
 
 class _EditorPageState extends ConsumerState<EditorPage> {
-  ScaleChoice? _choice;
+  ScaleChoice? _choice = ScaleChoice.x1;
   ui.Size? _size;
 
   /// Strength the result starts with: from a preset or a history entry, else 100%.
@@ -66,16 +66,13 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   Look? _look;
 
   /// A new photo starts with Auto (06 §3.2): Enhance waits for its first proposal.
-  late bool _autoFirst = widget.args.recipe == null && widget.args.jobDir == null;
+  // Fresh imports keep their original dimensions; analysis never changes the chosen scale.
 
   @override
   void initState() {
     super.initState();
     if (widget.args.recipe case final r?) _apply(r);
     unawaited(_readSize());
-    if (widget.args.jobDir == null) {
-      ref.listenManual(autoProvider(widget.input), _onAuto, fireImmediately: true);
-    }
     final dir = widget.args.jobDir;
     if (dir != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -96,43 +93,16 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       final buf = await ui.ImmutableBuffer.fromFilePath(widget.input);
       final desc = await ui.ImageDescriptor.encoded(buf);
       if (!mounted) return;
-      final mp = desc.width * desc.height / 1e6;
       setState(() {
         _size = ui.Size(desc.width.toDouble(), desc.height.toDouble());
-        _choice ??= mp >= 8 ? ScaleChoice.fast2 : ScaleChoice.x4; // ADR-0014
+        _choice ??= ScaleChoice.x1;
       });
       _startIfWaiting();
       desc.dispose();
       buf.dispose();
     } on Object {
       // Flutter cannot decode every input the core can (e.g. AVIF on older Android).
-      if (mounted) setState(() => _choice ??= ScaleChoice.fast2);
-      _startIfWaiting();
-    }
-  }
-
-  /// Applies Auto's proposal first, and again when it changes (the tier is measured, a pack is
-  /// installed) while the settings still are Auto's.
-  void _onAuto(AsyncValue<AutoProposal>? prev, AsyncValue<AutoProposal> next) {
-    final p = next.value;
-    if (p != null) _analysis = p.analysis;
-    if (p == null) {
-      if (next.hasError) {
-        AppLog.warn('analyze: ${next.error}');
-        setState(() => _autoFirst = false); // the size-based default stays
-        _startIfWaiting();
-      }
-      return;
-    }
-    final followed = switch (prev?.value) {
-      final old? => _matches(old.decision.recipe),
-      null => false,
-    };
-    if (_autoFirst || followed) {
-      setState(() {
-        _autoFirst = false;
-        _apply(p.decision.recipe);
-      });
+      if (mounted) setState(() => _choice ??= ScaleChoice.x1);
       _startIfWaiting();
     }
   }
@@ -144,7 +114,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   void _startIfWaiting() {
     if (!_waiting || !mounted) return;
     final r = _recipe;
-    if (r == null && (_autoFirst || _choice == null)) return; // still deciding
+    if (r == null && (_choice == null)) return; // still deciding
     setState(() => _waiting = false);
     if (r != null) {
       unawaited(_enhance(ref.read(enhanceProvider.notifier), r, AppLocalizations.of(context)));
@@ -188,7 +158,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
             backgroundColor: Colors.black,
             appBar: AppBar(
               backgroundColor: Colors.black,
-              title: const Text('REFINE', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 4)),
+              title: const Text('grains.', style: TextStyle(fontFamily: 'serif', fontSize: 28, fontWeight: FontWeight.w400)),
               actions: [?_menu(state, ctl, l10n)],
             ),
             body: SafeArea(
@@ -297,7 +267,6 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     _jpeg = r.jpegModel != null;
     _scratches = r.scratchModel != null;
     _lowLight = r.lowlightModel != null;
-    _preDown = r.preDown;
   }
 
   /// FR-ENH-003, ADR-0014: 8x on T2 for an input of at most 1.5 MP (a preset may still pick
@@ -492,13 +461,6 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   /// S9: brighten an under-exposed photo before SR.
   bool _lowLight = false;
 
-  /// ADR-0025: the photo's analysis (Auto's), which the effective resolution of every mode
-  /// follows; null while Auto looks at the photo, and for an opened job.
-  PhotoAnalysis? _analysis;
-
-  /// ADR-0025: preDown of the opened recipe, for when there is no analysis.
-  double _preDown = 1;
-
   /// The SR model: the bundled one, or an installed pack (a denoise level, ADR-0015).
   String _model = bundledSrModel;
 
@@ -511,22 +473,14 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   /// The settings as chosen, whether or not the device has their models yet.
   Recipe? get _settings {
     final c = _choice;
-    if (c == null || _autoFirst) return null;
+    if (c == null) return null;
     return Recipe(
       scale: c.scale,
       fast2: c.fastPath,
       // ADR-0025: no controls of their own. The downscale follows the photo at the scale chosen
       // here, in every mode (a preset or Adjust on a blurry photo gets it too); every result
       // gets the unsharp mask, as Auto's.
-      preDown: switch (_analysis) {
-        final a? => AutoPolicy.preDownFor(
-          a,
-          scale: c.scale,
-          fast2: c.fastPath,
-          facesOnly: _faces && _facesOnly,
-        ),
-        null => c.scale == 8 ? 1 : _preDown,
-      },
+      preDown: 1,
       sharpen: AutoPolicy.sharpen,
       srModel: _model,
       strength: _strength,
@@ -699,14 +653,6 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       value: _lowLight,
       onChanged: (v) => _lowLight = v,
     ),
-    _stageSwitch(
-      icon: Icons.auto_fix_high,
-      title: l10n.scratches,
-      hint: l10n.scratchesHint,
-      packs: const [scratchPack, inpaintPack],
-      value: _scratches,
-      onChanged: (v) => _scratches = v,
-    ),
   ];
 
   /// ADR-0022: before faces are restored the first time (by the switch, a preset or Auto),
@@ -797,40 +743,6 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     );
   }
 
-  /// What Auto found and chose (06 §3.2), while Auto is selected.
-  Widget? _autoExplanation(AppLocalizations l10n) {
-    if (widget.args.jobDir != null) return null;
-    final text = switch (ref.watch(autoProvider(widget.input))) {
-      AsyncData(value: final p) when _matches(p.decision.recipe) => autoExplanation(
-        l10n,
-        p.analysis,
-        p.decision,
-      ),
-      AsyncData() => null,
-      AsyncError() => l10n.autoFailed,
-      _ => l10n.autoAnalyzing,
-    };
-    if (text == null) return null;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Semantics(
-        liveRegion: true,
-        child: Tooltip(
-          message: text,
-          child: Text(
-            switch (ref.watch(autoProvider(widget.input))) {
-              AsyncData() => 'Automatic enhancement selected',
-              AsyncError() => 'Choose your preferred enhancement',
-              _ => 'Analyzing photograph…',
-            },
-            textAlign: TextAlign.center,
-            style: _canvas.textTheme.bodySmall,
-          ),
-        ),
-      ),
-    );
-  }
-
   /// The editor's dark theme (set in build): the panels are built with this State's context,
   /// which is above the Theme that applies it.
   ThemeData _canvas = ThemeData(brightness: Brightness.dark);
@@ -849,23 +761,18 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ?_autoExplanation(l10n),
+        if (_size case final size?)
+          Text('Original  ${size.width.round()} × ${size.height.round()}  •  Output  ${_resultSize(l10n, _choice ?? ScaleChoice.x1) ?? ""}', textAlign: TextAlign.center, style: small),
         if (hint != null) Text(hint, textAlign: TextAlign.center, style: small),
         const SizedBox(height: 8),
         _modeBar(l10n),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
-          onPressed: () => context.push('/retouch', extra: widget.input),
-          icon: const Icon(Icons.tune, size: 18),
-          label: const Text('Retouch & Texture'),
-        ),
-        const SizedBox(height: 8),
         FilledButton(
           onPressed: _waiting
               ? null
               : switch (_recipe) {
                   final r? => () => _enhance(ctl, r, l10n),
-                  null when _autoFirst || _choice == null => () => setState(() => _waiting = true),
+                  null when _choice == null => () => setState(() => _waiting = true),
                   null => null,
                 },
           child: _waiting
@@ -879,52 +786,20 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     );
   }
 
-  /// Auto, Portrait, Old photo and Adjust (06 §3.2). A mode whose model is missing offers it
-  /// and shows the download around its icon.
-  Widget _modeBar(AppLocalizations l10n) {
-    final auto = ref.watch(autoProvider(widget.input));
-    final p = auto.value;
-    Widget preset(BuiltinPreset b, IconData icon) {
-      final label = builtinPresetLabel(l10n, b);
-      final download = _download(label, missingPacks(b.recipe, ref.watch(availableModelsProvider)));
-      return _Tool(
-        icon: icon,
-        label: label,
-        selected: _matches(b.recipe),
-        download: download,
-        onTap: download != null ? null : () => _choose(b.recipe, label),
-      );
-    }
-
-    final faces = ref.watch(availableModelsProvider).contains(bundledDetector);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.args.jobDir == null)
-          _Tool(
-            icon: Icons.hdr_auto_outlined,
-            label: l10n.autoChip,
-            busy: auto.isLoading,
-            selected: p != null && _matches(p.decision.recipe),
-            onTap: p == null
-                ? null
-                : () => setState(() {
-                    _wanted = null;
-                    _apply(p.decision.recipe);
-                  }),
-          ),
-        if (faces) ...[
-          preset(BuiltinPreset.portrait, Icons.face_outlined),
-          preset(BuiltinPreset.oldPhoto, Icons.filter_b_and_w_outlined),
-        ],
-        _Tool(
-          icon: Icons.tune,
-          label: l10n.editorAdjust,
-          onTap: () => setState(() => _adjusting = true),
-        ),
-      ],
-    );
-  }
+  /// Primary photographic tools.
+  Widget _modeBar(AppLocalizations l10n) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _Tool(icon: Icons.crop_original, label: 'Original', selected: _choice == ScaleChoice.x1,
+        onTap: () => setState(() => _choice = ScaleChoice.x1)),
+      _Tool(icon: Icons.open_in_full, label: 'Upscale', selected: _choice != ScaleChoice.x1,
+        onTap: () => _scaleSheet(l10n)),
+      _Tool(icon: Icons.face_retouching_natural, label: 'Retouch',
+        onTap: () => context.push('/retouch', extra: widget.input)),
+      _Tool(icon: Icons.tune, label: 'Details',
+        onTap: () => setState(() => _adjusting = true)),
+    ],
+  );
 
   /// The last preset or mode chosen: one whose models arrive later is applied only if the user
   /// has not chosen another meanwhile.
@@ -1042,7 +917,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  for (final b in [BuiltinPreset.fast, BuiltinPreset.quality, BuiltinPreset.anime])
+                  for (final b in [BuiltinPreset.fast, BuiltinPreset.quality])
                     chip(builtinPresetLabel(l10n, b), b.recipe),
                   for (final p in user) chip(p.name, p.recipe),
                 ],
@@ -1240,10 +1115,12 @@ class _EditorPageState extends ConsumerState<EditorPage> {
             _Tool(icon: Icons.tune, label: l10n.editorRedo, onTap: unlessBusy(ctl.reset)),
           ],
         ),
+        const SizedBox(height: 8),
+        Text('${s.result.width} × ${s.result.height} px', textAlign: TextAlign.center, style: _canvas.textTheme.bodySmall),
         const SizedBox(height: 12),
         FilledButton(
           onPressed: unlessBusy(() => _save(() => ctl.saveToGallery(), l10n.savedToGallery)),
-          child: Text(l10n.editorSave),
+          child: const Text('Export image'),
         ),
       ],
     );
@@ -1574,7 +1451,7 @@ class _Tool extends StatelessWidget {
           _ => null,
         },
         child: Material(
-          color: selected ? const Color(0xFF34302A) : const Color(0xFF202020),
+          color: selected ? const Color(0xFF303030) : const Color(0xFF101010),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: selected ? scheme.primary : const Color(0xFF353535)),

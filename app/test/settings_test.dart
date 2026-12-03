@@ -10,12 +10,12 @@ import 'package:refocal_core/refocal_core.dart';
 import 'package:refocal_platform/refocal_platform.dart';
 
 void main() {
-  test('defaults are private, JPEG 92, history on', () {
+  test('defaults are private, JPEG 100, history on', () {
     const s = Settings();
     expect(s.keepGps, isFalse);
     expect(s.aiMarker, isTrue);
     expect(s.format, ExportFormat.jpeg);
-    expect(s.quality, 92);
+    expect(s.quality, 100);
     expect(s.languageCode, isNull);
     expect(s.historyEnabled, isTrue);
     expect(Settings.fromStore(const {}).toStore(), s.toStore());
@@ -54,7 +54,7 @@ void main() {
     expect(bad.quality, ExportFormat.minQuality);
     expect(bad.languageCode, isNull);
     expect(bad.historyEnabled, isTrue);
-    expect(Settings.fromStore(const {'quality': 'x'}).quality, 92);
+    expect(Settings.fromStore(const {'quality': 'x'}).quality, 100);
   });
 
   test('0.0.2 files skip the introduction; bad values fall back', () {

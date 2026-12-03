@@ -73,11 +73,11 @@ class AboutPage extends ConsumerWidget {
             ),
             child: const Column(
               children: [
-                Text('REFINE', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w700, letterSpacing: 8, color: Color(0xFFF1EDE5))),
+                Text('grains.', style: TextStyle(fontFamily: 'serif', fontSize: 42, fontWeight: FontWeight.w400, color: Colors.white)),
                 SizedBox(height: 12),
                 Text('BY COLOUR STORE', style: TextStyle(fontSize: 14, color: Color(0xFFB7B7B7))),
                 SizedBox(height: 12),
-                Text('AI Photo Enhancement', style: TextStyle(fontSize: 14, color: Color(0xFFD4C6AD))),
+                Text('AI Photo Enhancement', style: TextStyle(fontSize: 14, color: Color(0xFFFFFFFF))),
               ],
             ),
           ),
@@ -114,7 +114,7 @@ class AboutPage extends ConsumerWidget {
               if (!context.mounted) return;
               showLicensePage(
                 context: context,
-                applicationName: 'REFINE by Colour Store',
+                applicationName: 'Grains by Colour Store',
                 applicationVersion: version,
                 applicationLegalese: '© 2026 The Refocal Authors · Apache-2.0',
               );

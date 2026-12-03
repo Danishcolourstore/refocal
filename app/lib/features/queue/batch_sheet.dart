@@ -26,7 +26,7 @@ class _BatchSheet extends ConsumerStatefulWidget {
 }
 
 class _BatchSheetState extends ConsumerState<_BatchSheet> {
-  Recipe _recipe = BuiltinPreset.fast.recipe; // ADR-0014: the safe default for any size
+  Recipe _recipe = Recipe(scale: 1, srModel: bundledSrModel);
   bool? _autosave;
 
   @override
@@ -61,7 +61,9 @@ class _BatchSheetState extends ConsumerState<_BatchSheet> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                for (final b in BuiltinPreset.values)
+                if (canRun(Recipe(scale: 1, srModel: bundledSrModel), available))
+                  chip('Original size', Recipe(scale: 1, srModel: bundledSrModel)),
+                for (final b in [BuiltinPreset.fast, BuiltinPreset.quality])
                   if (canRun(b.recipe, available)) chip(builtinPresetLabel(l10n, b), b.recipe),
                 for (final p in user) chip(p.name, p.recipe),
               ],

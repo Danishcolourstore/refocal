@@ -44,7 +44,7 @@ class PresetsPage extends ConsumerWidget {
       body: ListView(
         children: [
           ListTile(title: Text(l10n.presetsBuiltin, style: header)),
-          for (final b in BuiltinPreset.values)
+          for (final b in [BuiltinPreset.fast, BuiltinPreset.quality])
             ListTile(
               title: Text(builtinPresetLabel(l10n, b)),
               subtitle: Text(recipeLabel(l10n, b.recipe)),

@@ -83,7 +83,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     try {
       desc=await ui.ImageDescriptor.encoded(buffer);
       final w=desc.width,h=desc.height;
-      if(w*h>12000000) throw StateError('This test version supports photos up to 12 megapixels.');
+      if(!preview && w*h>12000000) throw StateError('Full-size retouch export currently supports up to 12 MP. The original has not been changed.');
       final ratio=preview ? math.min(1.0,1400/math.max(w,h)) : 1.0;
       codec=await desc.instantiateCodec(targetWidth:math.max(1,(w*ratio).round()),targetHeight:math.max(1,(h*ratio).round()));
       return (await codec.getNextFrame()).image;
@@ -128,7 +128,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       final png=await _render(!save);
       if(!mounted) return;
       if(save) {
-        final name='REFINE_Retouch_${DateTime.now().millisecondsSinceEpoch}.png';
+        final name='Grains_Retouch_${DateTime.now().millisecondsSinceEpoch}.png';
         export=File('${_dir!.path}/$name');
         await export.writeAsBytes(png,flush:true);
         final uri=await platform.saveToFile(export.path,name,'image/png');
@@ -152,7 +152,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(canPop:!_busy,child:Scaffold(
-      appBar:AppBar(title:const Text('Retouch & Texture'),actions:[
+      appBar:AppBar(title:const Text('grains.',style:TextStyle(fontFamily:'serif',fontSize:28)),actions:[
         IconButton(tooltip:'Open photo',onPressed:_busy?null:_pick,icon:const Icon(Icons.add_photo_alternate_outlined)),
       ]),
       body:ListView(padding:const EdgeInsets.all(16),children:[
@@ -160,7 +160,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
         if(_error!=null) Padding(padding:const EdgeInsets.all(8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
         if(_before==null) ...[
           const SizedBox(height:50),
-          const Text('Non-generative photo refinement',textAlign:TextAlign.center),
+          const Text('Import a photograph to retouch',textAlign:TextAlign.center),
           const SizedBox(height:16),
           FilledButton(onPressed:_busy?null:_pick,child:const Text('Choose photo')),
         ] else ...[
@@ -187,11 +187,11 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
           if(_local) _slider('Area radius',_radius,(v)=>_radius=v,min:.05,max:.8),
           const Divider(),
           const Text('RETOUCH',style:TextStyle(letterSpacing:2,fontWeight:FontWeight.w600)),
-          _slider('Frequency separation — tone smoothing',_smooth,(v)=>_smooth=v),
-          _slider('Dodge / burn',_dodge,(v)=>_dodge=v,min:-1,max:1),
+          _slider('Skin tone',_smooth,(v)=>_smooth=v),
+          _slider('Dodge & burn',_dodge,(v)=>_dodge=v,min:-1,max:1),
           const Divider(),
           const Text('TEXTURE',style:TextStyle(letterSpacing:2,fontWeight:FontWeight.w600)),
-          _slider('Microcontrast',_texture,(v)=>_texture=v,min:-1,max:1),
+          _slider('Texture',_texture,(v)=>_texture=v,min:-1,max:1),
           _slider('Film grain',_grain,(v)=>_grain=v),
           _slider('Grain size',_size,(v)=>_size=v,min:.5,max:3,divisions:25),
           DropdownButton<int>(value:_target,isExpanded:true,onChanged:_busy?null:(v){if(v!=null)_change(()=>_target=v);},items:const [
@@ -201,8 +201,8 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
             DropdownMenuItem(value:3,child:Text('Grain: highlights')),
           ]),
           FilledButton(onPressed:_busy?null:()=>_process(save:false),child:const Text('Update preview')),
-          OutlinedButton(onPressed:_busy?null:()=>_process(save:true),child:const Text('Save full-resolution PNG')),
-          const Text('Experimental: up to 12 MP; PNG does not preserve source metadata or ICC profile. Use a copy. Preview grain is approximate.'),
+          OutlinedButton(onPressed:_busy?null:()=>_process(save:true),child:const Text('Export original-size PNG')),
+          const Text('Full-size export limit: 12 MP. PNG export does not preserve EXIF or ICC. Preview is reduced only for display. Original file is unchanged.'),
         ],
       ]),
     ));
@@ -215,7 +215,7 @@ class _AreaPainter extends CustomPainter {
   @override
   void paint(Canvas canvas,Size size) {
     canvas.drawCircle(Offset(x*size.width,y*size.height),radius*math.min(size.width,size.height),
-      Paint()..color=const Color(0xCCD4C6AD)..style=PaintingStyle.stroke..strokeWidth=1);
+      Paint()..color=const Color(0xCCFFFFFF)..style=PaintingStyle.stroke..strokeWidth=1);
   }
   @override
   bool shouldRepaint(covariant _AreaPainter oldDelegate)=>x!=oldDelegate.x||y!=oldDelegate.y||radius!=oldDelegate.radius;

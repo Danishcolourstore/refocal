@@ -77,20 +77,22 @@ class RefocalApp extends ConsumerWidget {
       theme: ThemeData(
         brightness: Brightness.dark,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFD4C6AD),
+          seedColor: const Color(0xFFFFFFFF),
           brightness: Brightness.dark,
-          surface: const Color(0xFF171717),
-          onSurface: const Color(0xFFF1EDE5),
-          primary: const Color(0xFFD4C6AD),
-          onPrimary: const Color(0xFF171717),
+          surface: const Color(0xFF101010),
+          onSurface: const Color(0xFFFFFFFF),
+          primary: const Color(0xFFFFFFFF),
+          onPrimary: const Color(0xFF101010),
         ),
-        scaffoldBackgroundColor: const Color(0xFF101010),
+        scaffoldBackgroundColor: const Color(0xFF000000),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF171717),
-          foregroundColor: Color(0xFFF1EDE5),
+          backgroundColor: Colors.black,
+          foregroundColor: Color(0xFFFFFFFF),
           surfaceTintColor: Colors.transparent,
         ),
         fontFamily: 'sans-serif',
+        sliderTheme: const SliderThemeData(activeTrackColor: Colors.white, thumbColor: Colors.white, inactiveTrackColor: Color(0xFF404040)),
+        dividerColor: const Color(0xFF292929),
         filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
           minimumSize: const Size(0, 52),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -101,7 +103,7 @@ class RefocalApp extends ConsumerWidget {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         )),
         bottomSheetTheme: const BottomSheetThemeData(
-          backgroundColor: Color(0xFF171717), modalBackgroundColor: Color(0xFF171717),
+          backgroundColor: Color(0xFF101010), modalBackgroundColor: Color(0xFF101010),
           showDragHandle: true, surfaceTintColor: Colors.transparent,
         ),
         dialogTheme: const DialogThemeData(
