@@ -157,6 +157,11 @@ foreach(v ${JPEG_FORWARD})
     list(APPEND JPEG_CMAKE_ARGS -D${v}=${${v}})
   endif()
 endforeach()
+# CMake's iOS toolchain can leave CMAKE_SYSTEM_PROCESSOR empty even when
+# CMAKE_OSX_ARCHITECTURES is set. libjpeg-turbo requires a CPU name.
+if(IOS)
+  list(APPEND JPEG_CMAKE_ARGS "-DCMAKE_SYSTEM_PROCESSOR:STRING=arm64")
+endif()
 ExternalProject_Add(libjpeg_turbo_ext
   SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libjpeg-turbo
   BINARY_DIR ${CMAKE_BINARY_DIR}/libjpeg-turbo-build
