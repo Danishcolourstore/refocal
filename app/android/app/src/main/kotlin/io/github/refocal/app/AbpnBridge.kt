@@ -71,7 +71,26 @@ object AbpnBridge {
             i.run(inp,out)
         }
         out.rewind()
-        return FloatArray(side*side*channels) { out.getFloat().also { require(it.isFinite()) } }
+        val values=FloatArray(side*side*channels) { out.getFloat().also { require(it.isFinite()) } }
+        // Pinned MediaPipe multiclass tensor contains logits. Match its official
+        // segmenter postprocessing with stable softmax across the six classes.
+        if(name=="selfie_multiclass_256x256.tflite") {
+            require(channels==6)
+            for(i in 0 until side*side) {
+                val start=i*channels
+                var maxLogit=Double.NEGATIVE_INFINITY
+                for(c in 0 until channels) maxLogit=max(maxLogit,values[start+c].toDouble())
+                var sum=0.0
+                for(c in 0 until channels) {
+                    val e=exp(values[start+c].toDouble()-maxLogit)
+                    values[start+c]=e.toFloat()
+                    sum+=e
+                }
+                require(sum.isFinite() && sum>0)
+                for(c in 0 until channels) values[start+c]=(values[start+c]/sum).toFloat()
+            }
+        }
+        return values
     }
 
     private fun prepare(context: Context, args: Map<*, *>, detect: Boolean): Map<String, Any> {

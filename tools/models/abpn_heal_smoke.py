@@ -40,7 +40,15 @@ def tflite_test(name, data, shape, out_shape):
     it.set_tensor(i["index"],x)
     it.invoke()
     y=it.get_tensor(o["index"])
-    assert np.isfinite(y).all() and y.min()>=-.01 and y.max()<=1.01
+    assert np.isfinite(y).all()
+    if name=="selfie_multiclass_256x256.tflite":
+        print("MediaPipe raw logits",float(y.min()),float(y.max()))
+        assert y.min()<0 or y.max()>1, "Pinned model unexpectedly returned probability-like values"
+        y=np.exp(y-y.max(axis=-1,keepdims=True))
+        y=y/y.sum(axis=-1,keepdims=True)
+        assert np.allclose(y.sum(axis=-1),1,atol=1e-6)
+        assert np.isfinite(y).all()
+    assert y.min()>=-.01 and y.max()<=1.01
     print("REAL model inference",name,"shape",y.shape,"range",float(y.min()),float(y.max()))
 
 base="https://huggingface.co/ellyxeo/skin-retouch-gpu/resolve/main/"
