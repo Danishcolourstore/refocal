@@ -1,6 +1,6 @@
 {
   "@@locale": "ru",
-  "appTitle": "Colour Store AI Upscaler",
+  "appTitle": "REFINE",
   "homeModelMissing": "В этой сборке нет модели.",
   "homeChoosePhoto": "Выбрать фото",
   "homeNotFinished": "Не завершено",

@@ -1,4 +1,4 @@
-name: Colour Store personal Android APK
+name: REFINE personal Android APK
 on:
   push:
     branches: [colour-store-personal]
@@ -41,11 +41,11 @@ jobs:
           docker run --rm -e PERSONAL_APK_PASSWORD -v "$PWD/personal-dist:/d" refocal-rebuilder:personal bash -euc '
             keytool -genkeypair -keystore /d/personal-signing.p12 -storetype PKCS12 -storepass:env PERSONAL_APK_PASSWORD -alias colourstore -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Colour Store Personal Test"
             zipalign -f -P 16 4 /d/unsigned.apk /d/aligned.apk
-            apksigner sign --ks /d/personal-signing.p12 --ks-key-alias colourstore --ks-pass env:PERSONAL_APK_PASSWORD --out /d/Colour-Store-AI-Upscaler.apk /d/aligned.apk
-            apksigner verify --verbose /d/Colour-Store-AI-Upscaler.apk
-            zipalign -c -P 16 4 /d/Colour-Store-AI-Upscaler.apk
-            aapt dump badging /d/Colour-Store-AI-Upscaler.apk | grep -F com.colourstore.aiupscaler
-            aapt dump badging /d/Colour-Store-AI-Upscaler.apk | grep -F arm64-v8a
+            apksigner sign --ks /d/personal-signing.p12 --ks-key-alias colourstore --ks-pass env:PERSONAL_APK_PASSWORD --out /d/REFINE.apk /d/aligned.apk
+            apksigner verify --verbose /d/REFINE.apk
+            zipalign -c -P 16 4 /d/REFINE.apk
+            aapt dump badging /d/REFINE.apk | grep -F com.colourstore.aiupscaler
+            aapt dump badging /d/REFINE.apk | grep -F arm64-v8a
             rm /d/unsigned.apk /d/aligned.apk
             rm -f /d/*.idsig'
       - name: Encrypt personal download
@@ -53,11 +53,11 @@ jobs:
           PERSONAL_APK_PASSWORD: ${{ secrets.PERSONAL_APK_PASSWORD }}
         run: |
           cd personal-dist
-          sha256sum Colour-Store-AI-Upscaler.apk > SHA256SUMS.txt
-          7z a -tzip -mem=AES256 "-p$PERSONAL_APK_PASSWORD" Colour-Store-Personal.zip Colour-Store-AI-Upscaler.apk personal-signing.p12 SHA256SUMS.txt
+          sha256sum REFINE.apk > SHA256SUMS.txt
+          7z a -tzip -mem=AES256 "-p$PERSONAL_APK_PASSWORD" REFINE-Personal.zip REFINE.apk personal-signing.p12 SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Colour-Store-Personal-encrypted
-          path: personal-dist/Colour-Store-Personal.zip
+          name: REFINE-Personal-encrypted
+          path: personal-dist/REFINE-Personal.zip
           retention-days: 7
           if-no-files-found: error

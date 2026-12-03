@@ -2,7 +2,7 @@
     <!-- Model pack downloads only, on explicit user action (ADR-0020, 07 §6). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="Colour Store AI Upscaler"
+        android:label="REFINE"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:dataExtractionRules="@xml/data_extraction_rules"

@@ -218,7 +218,17 @@ class _HomePageState extends ConsumerState<HomePage> {
     final title = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.appTitle),
+        title: Semantics(
+          label: l10n.appTitle,
+          child: const Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('REFINE', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: 5)),
+              Text('BY COLOUR STORE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w400, letterSpacing: 1.1, color: Color(0xFFB7B7B7))),
+            ],
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: l10n.settingsTooltip,

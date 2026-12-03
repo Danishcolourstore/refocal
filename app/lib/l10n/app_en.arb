@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appTitle": "Colour Store AI Upscaler",
+  "appTitle": "REFINE",
   "homeModelMissing": "This build has no model.",
   "homeChoosePhoto": "Choose a photo",
   "homeNotFinished": "Not finished",

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Colour Store personal build: original geometric CS monogram. -->
+<!-- REFINE original optical mark, no lettering. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#E4D3B0" android:pathData="M51,36 L39,36 L32,43 L32,65 L39,72 L51,72 L51,66 L41,66 L38,63 L38,45 L41,42 L51,42 Z M76,36 L61,36 L55,42 L55,51 L61,57 L69,57 L71,59 L71,64 L69,66 L55,66 L55,72 L71,72 L77,66 L77,57 L71,51 L63,51 L61,49 L61,44 L63,42 L76,42 Z"/>
+    <path android:strokeColor="#D4C6AD" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M34,46 L34,34 L46,34 M62,34 L74,34 L74,46 M74,62 L74,74 L62,74 M46,74 L34,74 L34,62"/>
+    <path android:strokeColor="#F1EDE5" android:strokeWidth="2.5" android:fillColor="#00000000" android:pathData="M54,42 L66,54 L54,66 L42,54 Z"/>
+    <path android:fillColor="#D4C6AD" android:pathData="M51,54 A3,3 0,1 0,57 54 A3,3 0,1 0,51 54 Z"/>
 </vector>
