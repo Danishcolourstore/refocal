@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:refocal_core/refocal_core.dart';
 
+import '../../bootstrap/engine.dart' show bundledSrModel;
 import '../../bootstrap/models.dart';
 import '../../bootstrap/presets.dart';
 import '../../bootstrap/settings.dart';
