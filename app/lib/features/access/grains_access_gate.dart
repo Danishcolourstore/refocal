@@ -98,7 +98,7 @@ class _GrainsAccessGateState extends State<GrainsAccessGate> with WidgetsBinding
       final body=await res.transform(utf8.decoder).join().timeout(const Duration(seconds:12));
       if(res.statusCode==403) {
         _until=0;
-        if(mounted) setState((){_allowed=false;_message='Access not approved. Contact Colour Store or enter a new code.';});
+        if(mounted) setState((){_allowed=false;_message=_activated?'Access not approved. Contact Colour Store to reactivate this installation.':'Invalid or already-used code. Ask Colour Store for a valid code.';});
         await _persist();
         return;
       }
@@ -152,11 +152,11 @@ class _GrainsAccessGateState extends State<GrainsAccessGate> with WidgetsBinding
             const SizedBox(height:12),
             Text(_message,textAlign:TextAlign.center),
             const SizedBox(height:24),
-            TextField(controller:_code,enabled:_ready&&!_busy,textCapitalization:TextCapitalization.characters,
+            TextField(controller:_code,enabled:_ready&&!_busy&&!_activated,textCapitalization:TextCapitalization.characters,
               autocorrect:false,enableSuggestions:false,decoration:const InputDecoration(border:OutlineInputBorder(),hintText:'CS-XXXXXXXX')),
             const SizedBox(height:16),
             FilledButton(style:FilledButton.styleFrom(backgroundColor:Colors.white,foregroundColor:Colors.black,minimumSize:const Size(0,52)),
-              onPressed:!_ready||_busy||_token==null?null:_activate,child:Text(_busy?'Checking…':'Activate')),
+              onPressed:!_ready||_busy||_activated||_token==null?null:_activate,child:Text(_busy?'Checking…':'Activate')),
             if(_activated) TextButton(onPressed:_busy?null:_verify,child:const Text('Check access again')),
             const SizedBox(height:8),
             const Text('Licence verification uses internet. Photo processing stays on your device.',textAlign:TextAlign.center,style:TextStyle(fontSize:12)),
