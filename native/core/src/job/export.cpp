@@ -300,11 +300,20 @@ std::vector<float> grains_blur(const std::vector<float>& src, int w, int h, int 
   }
   return out;
 }
-double grains_noise(uint32_t x, uint32_t y) {
-  uint32_t n = (x*73856093u) ^ (y*19349663u) ^ 83492791u;
-  n = ((n ^ (n >> 16)) * 1664525u + 1013904223u);
-  n = ((n ^ (n >> 13)) * 1664525u + 1013904223u);
-  return double(n & 0xffffu) / 32767.5 - 1.0;
+// Deterministic, smooth two-scale noise field, in global image coordinates.
+double grains_sample(uint32_t x, uint32_t y, uint32_t salt) {
+  uint32_t n=x*0x9e3779b1u ^ y*0x85ebca77u ^ salt;
+  n^=n>>16; n*=0x7feb352du; n^=n>>15; n*=0x846ca68bu; n^=n>>16;
+  return (double(n&255u)+double((n>>8)&255u)+double((n>>16)&255u)+double(n>>24)-510.0)/147.8;
+}
+double grains_field(double x,double y,double cell,uint32_t salt) {
+  const double gx=x/cell, gy=y/cell;
+  const auto ix=uint32_t(std::floor(gx)),iy=uint32_t(std::floor(gy));
+  double u=gx-ix,v=gy-iy;
+  u=u*u*(3-2*u); v=v*v*(3-2*v);
+  const double a=grains_sample(ix,iy,salt), b=grains_sample(ix+1,iy,salt);
+  const double c=grains_sample(ix,iy+1,salt), d=grains_sample(ix+1,iy+1,salt);
+  return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
 }
 }  // namespace
 
@@ -322,6 +331,8 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     };
     const double smooth=range("smooth",0,0,1), dodge=range("dodge",0,-1,1);
     const double texture=range("texture",0,-1,1), grain=range("grain",0,0,1);
+    const double clean=range("clean",0,0,1), sharpen=range("sharpen",0,0,1);
+    const double roughness=range("roughness",.5,0,1);
     const double grain_size=range("grainSize",1,.5,3), radius=range("radius",.22,.05,.8);
     const double mx=range("x",.5,0,1), my=range("y",.5,0,1);
     const bool local=p.value("local",true);
@@ -363,7 +374,7 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     const int proxy = p.value("proxyMaxSide", 0);
     if (proxy != 0) {
       if (proxy < 64 || proxy > 2048 || format != "png" ||
-          smooth != 0 || dodge != 0 || texture != 0 || grain != 0)
+          smooth != 0 || dodge != 0 || texture != 0 || grain != 0 || clean != 0 || sharpen != 0)
         fail(ENH_E_INVALID, "invalid neutral preview proxy");
       Rgb8 preview;
       if (std::max(w,h) <= proxy) {
@@ -390,19 +401,30 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
       if (::rename(tmp.c_str(),dst)!=0) fail(ENH_E_IO,"preview rename failed");
       return ENH_OK;
     }
+    // Inspection uses original coordinates, the export tile grid and identical halos.
+    const int cropSide=p.value("inspectSide",0);
+    if(cropSide<0 || cropSide>2048 || (cropSide>0 && format!="png"))
+      fail(ENH_E_INVALID,"bad inspection size");
+    const int ow=cropSide?std::min(w,cropSide):w, oh=cropSide?std::min(h,cropSide):h;
+    const double ix=range("inspectX",.5,0,1), iy=range("inspectY",.5,0,1);
+    const int ox=cropSide?std::clamp(int(std::lround(ix*(w-1)))-ow/2,0,w-ow):0;
+    const int oy=cropSide?std::clamp(int(std::lround(iy*(h-1)))-oh/2,0,h-oh):0;
+    if(cropSide && !source_meta.exif.empty())
+      meta.exif=exif_rewrite(source_meta.exif.data(),source_meta.exif.size(),{ow,oh,false});
     const int side=std::max(w,h);
     const int r1=std::max(1,int(std::lround(side/180.0)));
     const int r2=std::max(2,int(std::lround(side/70.0)));
     const int halo=(smooth!=0 || texture!=0)?r1+(smooth!=0?r2:0):0;
-    const double cell=std::max(1.0,grain_size*side/1600.0);
+    const double cell=std::max(.7,grain_size*side/2800.0);
     const double mask_radius=std::max(1.0,radius*std::min(w,h));
     constexpr int tile=256, band=128;
     constexpr double pi=3.14159265358979323846;
     auto pump=[&](auto& writer) {
-      for (int y0=0; y0<h; y0+=band) {
+      for (int y0=(oy/band)*band; y0<oy+oh; y0+=band) {
         const int rows=std::min(band,h-y0);
-        std::vector<uint8_t> out(size_t(w)*size_t(rows)*3);
-        for (int x0=0; x0<w; x0+=tile) {
+        const int fromY=std::max(y0,oy),toY=std::min(y0+rows,oy+oh);
+        std::vector<uint8_t> out(size_t(ow)*size_t(toY-fromY)*3);
+        for (int x0=(ox/tile)*tile; x0<ox+ow; x0+=tile) {
           const int cols=std::min(tile,w-x0);
           const int ax=std::max(0,x0-halo), ay=std::max(0,y0-halo);
           const int tw=std::min(w,x0+cols+halo)-ax, th=std::min(h,y0+rows+halo)-ay;
@@ -417,9 +439,9 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
             low=grains_blur(luma,tw,th,r1);
             if(smooth!=0) smoothed=grains_blur(low,tw,th,r2);
           }
-          for(int y=y0;y<y0+rows;++y) for(int x=x0;x<x0+cols;++x) {
+          for(int y=fromY;y<toY;++y) for(int x=std::max(x0,ox);x<std::min(x0+cols,ox+ow);++x) {
             const auto* q=pixel(x,y);
-            auto* d=out.data()+(size_t(y-y0)*size_t(w)+size_t(x))*3;
+            auto* d=out.data()+(size_t(y-fromY)*size_t(ow)+size_t(x-ox))*3;
             std::memcpy(d,q,3);
             double mask=1;
             if(local) {
@@ -427,27 +449,54 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
               const double t=std::clamp((1-dist)/.45,0.0,1.0);
               mask=t*t*(3-2*t);
             }
-            if(mask==0 || (smooth==0 && dodge==0 && texture==0 && grain==0)) continue;
+            if(smooth==0 && dodge==0 && texture==0 && grain==0 && clean==0 && sharpen==0) continue;
             const size_t i=idx(x,y);
             const double l=halo>0?double(luma[i]):.2126*q[0]+.7152*q[1]+.0722*q[2];
             const double mid=std::sin(pi*l/255);
             const double edge=halo>0?1/(1+std::abs(l-low[i])/18):1;
-            const double s=smooth!=0?(smoothed[i]-low[i])*smooth*edge:0;
-            const double detail=texture!=0?(l-low[i])*texture*.65:0;
-            const double tone=target==1?1-l/255:target==2?mid:target==3?l/255:.35+.65*mid;
-            const double noise=grains_noise(uint32_t(x/cell),uint32_t(y/cell))*grain*18*tone;
-            const double delta=mask*(s+dodge*24*mid+detail+noise);
-            const double lo=-double(std::min({q[0],q[1],q[2]})), hi=255-double(std::max({q[0],q[1],q[2]}));
-            const int shift=int(std::lround(std::clamp(delta,lo,hi)));
-            for(int c=0;c<3;++c) d[c]=uint8_t(int(q[c])+shift);
+            // Manual local middle-band refinement: conservative, bounded.
+            const double s=smooth!=0?std::clamp((smoothed[i]-low[i])*smooth*edge*.5,-5.0,5.0):0;
+            const double detail=texture!=0?std::clamp((l-low[i])*texture*.35,-4.0,4.0):0;
+            double sharp=0,chroma[3]={0,0,0};
+            if(clean>0 || sharpen>0) {
+              double sumL=0,weight=0,chromaSum[3]={0,0,0},loL=l,hiL=l;
+              for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                const auto* n=pixel(std::clamp(x+dx,0,w-1),std::clamp(y+dy,0,h-1));
+                const double nl=.2126*n[0]+.7152*n[1]+.0722*n[2];
+                const double wl=1/(1+std::abs(nl-l)/6);
+                double dc=0;
+                for(int c=0;c<3;++c) dc+=std::abs((n[c]-nl)-(q[c]-l));
+                const double wc=wl/(1+dc/18);
+                for(int c=0;c<3;++c) chromaSum[c]+=wc*(n[c]-nl);
+                weight+=wc; sumL+=nl; loL=std::min(loL,nl); hiL=std::max(hiL,nl);
+              }
+              const double contrast=hiL-loL;
+              const double protect=1-std::clamp((contrast-8)/25,0.0,1.0);
+              for(int c=0;c<3;++c) chroma[c]=std::clamp((chromaSum[c]/weight-(q[c]-l))*clean*protect*.65,-5.0,5.0);
+              const double gate=std::clamp((contrast-10)/25,0.0,1.0);
+              sharp=std::clamp((l-sumL/9)*sharpen*gate*.35,-3.0,3.0);
+              sharp=std::clamp(sharp,loL-l-1,hiL-l+1);
+            }
+            const double envelope=std::sin(pi*std::clamp(l/255,0.0,1.0));
+            const double tone=target==1?envelope*(1-l/255):target==2?envelope*envelope:target==3?envelope*l/255:envelope;
+            double noise=0;
+            if(grain>0) {
+              const double fine=grains_field(x+.5,y+.5,cell,0x48a21f9du);
+              const double coarse=grains_field(x+.5,y+.5,cell*1.9,0x2b617ac3u);
+              noise=grain*8*tone*((1-roughness*.6)*fine+roughness*.6*coarse);
+            }
+            const double delta=mask*(s+dodge*24*mid+detail)+sharp+noise;
+            const double lo=-double(std::min({q[0],q[1],q[2]})),hi=255-double(std::max({q[0],q[1],q[2]}));
+            const double shift=std::clamp(delta,lo,hi);
+            for(int c=0;c<3;++c) d[c]=uint8_t(std::lround(std::clamp(q[c]+shift+chroma[c],0.0,255.0)));
           }
         }
-        writer.write_rows(out.data(),rows);
+        writer.write_rows(out.data(),toY-fromY);
       }
       writer.finish();
     };
-    if(format=="jpeg") { JpegWriter writer(tmp,w,h,quality,&meta); pump(writer); }
-    else { PngWriter writer(tmp,w,h,&meta); pump(writer); }
+    if(format=="jpeg") { JpegWriter writer(tmp,ow,oh,quality,&meta); pump(writer); }
+    else { PngWriter writer(tmp,ow,oh,&meta); pump(writer); }
     if(::rename(tmp.c_str(),dst)!=0) fail(ENH_E_IO,"retouch rename failed");
     return ENH_OK;
   } catch(const Error& e) {

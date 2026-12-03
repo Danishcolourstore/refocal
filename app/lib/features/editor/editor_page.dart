@@ -484,15 +484,15 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       sharpen: AutoPolicy.sharpen,
       srModel: _model,
       strength: _strength,
-      look: _look,
-      faceModel: _faces ? _faceModel : null,
+      look: null,
+      faceModel: null,
       faceStrength: _faceStrength,
       faceFidelity: _faceFidelity,
-      facesOnly: _faces && _facesOnly,
+      facesOnly: false,
       jpegModel: _jpeg ? jpegPack : null,
-      scratchModel: _scratches ? scratchPack : null,
-      inpaintModel: _scratches ? inpaintPack : null,
-      lowlightModel: _lowLight ? lowlightPack : null,
+      scratchModel: null,
+      inpaintModel: null,
+      lowlightModel: null,
     );
   }
 
@@ -939,10 +939,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                 ),
               ?_srModel(l10n),
               ?_denoise(l10n),
-              _facesControls(l10n),
-              ..._stageSwitches(l10n),
               ?strength,
-              ?look,
             ],
           ),
         ),
@@ -1097,12 +1094,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
               onTap: unlessBusy(() => _share(ctl, l10n)),
             ),
             // FR-LOOK-001: the look, applied when saving.
-            _Tool(
-              icon: s.look != null ? Icons.photo_filter : Icons.photo_filter_outlined,
-              label: l10n.lookTitle,
-              selected: s.look != null,
-              onTap: unlessBusy(() => _lookSheet(l10n)),
-            ),
+
             // FR-ENH-005: "too much" is the most common complaint; its fix is on view.
             _Tool(
               icon: Icons.opacity,

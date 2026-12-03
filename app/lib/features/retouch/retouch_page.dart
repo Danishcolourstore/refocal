@@ -24,7 +24,8 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   bool _rendering=false;
   int _revision=0,_renderedRevision=0,_photoEpoch=0;
   int _w=0,_h=0;
-  double _smooth=0,_dodge=0,_texture=0,_grain=0,_size=1,_radius=.22;
+  double _smooth=0,_grain=0,_size=1,_radius=.22,_clean=0,_sharpen=0,_roughness=.5;
+  int _tab=0;
   double _x=.5,_y=.5;
   int _target=0;
   bool _local=true,_original=false,_busy=false;
@@ -75,7 +76,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       _previewTimer?.cancel();
       _photoEpoch++;
       setState((){_dir=temp;_path=path;_before=image;_after=null;_proxyPath=proxy;_w=w;_h=h;
-        _smooth=0;_dodge=0;_texture=0;_grain=0;_size=1;_radius=.22;_x=.5;_y=.5;
+        _smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_radius=.22;_roughness=.5;_x=.5;_y=.5;_tab=0;
         _target=0;_local=true;_original=false;_revision=0;_renderedRevision=0;});
       _disposeAfterFrame(previousBefore);
       _disposeAfterFrame(previousAfter);
@@ -124,7 +125,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
     final dir=_dir!;
     final output=File('${dir.path}/native-preview-$revision.png');
     final options=<String,dynamic>{
-      'smooth':_smooth,'dodge':_dodge,'texture':_texture,'grain':_grain,
+      'smooth':_smooth,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,'grain':_grain,
       'grainSize':_size,'grainTarget':_target,'local':_local,
       'x':_x,'y':_y,'radius':_radius,'format':'png',
     };
@@ -166,7 +167,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
         final name='Grains_Retouch_${DateTime.now().millisecondsSinceEpoch}.${jpeg?'jpg':'png'}';
         export=File('${_dir!.path}/$name');
         await engine.native.retouchOriginal(_path!,export.path,{
-          'smooth':_smooth,'dodge':_dodge,'texture':_texture,'grain':_grain,
+          'smooth':_smooth,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,'grain':_grain,
           'grainSize':_size,'grainTarget':_target,'local':_local,
           'x':_x,'y':_y,'radius':_radius,'quality':100,
           'format':jpeg?'jpeg':'png','keepGps':settings.keepGps,
@@ -181,6 +182,50 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       if(mounted) { setState(()=>_busy=false); _schedulePreview(); }
     }
   }
+  Future<void> _inspect() async {
+    if(_path==null || _busy || _rendering) return;
+    final side=(MediaQuery.sizeOf(context).width*MediaQuery.devicePixelRatioOf(context)).floor().clamp(128,1024).toInt();
+    final dpr=MediaQuery.devicePixelRatioOf(context);
+    setState(()=>_busy=true);
+    final base=_dir!.path;
+    final before=File('$base/inspect-before.png'),after=File('$base/inspect-after.png');
+    ui.Image? original,edited;
+    try {
+      final engine=await ref.read(engineProvider.future);
+      final crop=<String,dynamic>{'format':'png','inspectSide':side,'inspectX':_x,'inspectY':_y};
+      await engine.native.retouchOriginal(_path!,before.path,crop);
+      await engine.native.retouchOriginal(_path!,after.path,{
+        ...crop,'smooth':_smooth,'clean':_clean,'sharpen':_sharpen,'roughness':_roughness,
+        'grain':_grain,'grainSize':_size,'grainTarget':_target,'local':_local,'x':_x,'y':_y,'radius':_radius,
+      });
+      final first=await _decode(before.path,preview:false);
+      original=first;
+      final second=await _decode(after.path,preview:false);
+      edited=second;
+      if(!mounted)return;
+      bool showOriginal=false;
+      await showDialog<void>(context:context,builder:(context)=>StatefulBuilder(builder:(context,setDialog)=>Dialog(
+        backgroundColor:Colors.black,insetPadding:EdgeInsets.zero,
+        child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Padding(padding:EdgeInsets.all(12),child:Text('100% · full-resolution pixels')),
+          Flexible(child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:SingleChildScrollView(
+            child:RawImage(image:showOriginal?first:second,width:first.width/dpr,height:first.height/dpr,fit:BoxFit.fill,filterQuality:FilterQuality.none),
+          ))),
+          Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+            TextButton(onPressed:()=>setDialog(()=>showOriginal=!showOriginal),child:Text(showOriginal?'Show edit':'Show original')),
+            TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Close')),
+          ]),
+        ]),
+      )));
+    } catch(e) {
+      if(mounted)setState(()=>_error='Inspection failed: $e');
+    } finally {
+      original?.dispose();edited?.dispose();
+      for(final f in [before,after]){try{await f.delete();}on FileSystemException{}}
+      if(mounted){setState(()=>_busy=false);_schedulePreview();}
+    }
+  }
+
   void _change(VoidCallback f) {
     setState((){f();_revision++;_original=false;});
     _schedulePreview();
@@ -213,13 +258,13 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
             final width=math.min(c.maxWidth,c.maxHeight*aspect);
             final height=width/aspect;
             return Center(child:SizedBox(width:width,height:height,child:GestureDetector(
-              onTapDown:(!_local||_busy)?null:(d)=>_change((){
+              onTapDown:_busy?null:(d)=>_change((){
                 _x=(d.localPosition.dx/width).clamp(0.0,1.0).toDouble();
                 _y=(d.localPosition.dy/height).clamp(0.0,1.0).toDouble();
               }),
               child:Stack(fit:StackFit.expand,children:[
                 RawImage(image:_original?_before:(_after??_before),fit:BoxFit.fill),
-                if(_local && !_original) IgnorePointer(child:CustomPaint(painter:_AreaPainter(_x,_y,_radius))),
+                if(_tab==0 && _local && !_original) IgnorePointer(child:CustomPaint(painter:_AreaPainter(_x,_y,_radius))),
               ]),
             )));
           })),
@@ -228,28 +273,42 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
             const Spacer(),
             if(_rendering && !_original) const SizedBox(width:14,height:14,child:CircularProgressIndicator(strokeWidth:1.5)),
             const SizedBox(width:8),
-            Text(_original?'Original':_rendering?'Updating':'Live preview'),
+            Text(_original?'Original':_rendering?'Updating':'Preview'),
+            TextButton(onPressed:(_busy||_rendering)?null:_inspect,child:const Text('100%')),
           ])),
           const Divider(height:1),
           Expanded(child:ListView(padding:const EdgeInsets.fromLTRB(16,8,16,8),children:[
             if(_error!=null) Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-            SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Selected area'),subtitle:const Text('Tap photo to move a feathered circle. Off applies globally.'),value:_local,onChanged:_busy?null:(v)=>_change(()=>_local=v)),
-            if(_local) _slider('Area radius',_radius,(v)=>_radius=v,min:.05,max:.8),
-            const Divider(),
-            const Text('RETOUCH',style:TextStyle(letterSpacing:2,fontWeight:FontWeight.w600)),
-            _slider('Skin tone',_smooth,(v)=>_smooth=v),
-            _slider('Dodge & burn',_dodge,(v)=>_dodge=v,min:-1,max:1),
-            const Divider(),
-            const Text('TEXTURE',style:TextStyle(letterSpacing:2,fontWeight:FontWeight.w600)),
-            _slider('Texture',_texture,(v)=>_texture=v,min:-1,max:1),
-            _slider('Film grain',_grain,(v)=>_grain=v),
-            _slider('Grain size',_size,(v)=>_size=v,min:.5,max:3,divisions:25),
-            DropdownButton<int>(value:_target,isExpanded:true,onChanged:_busy?null:(v){if(v!=null)_change(()=>_target=v);},items:const [
-              DropdownMenuItem(value:0,child:Text('Grain: balanced')),
-              DropdownMenuItem(value:1,child:Text('Grain: shadows')),
-              DropdownMenuItem(value:2,child:Text('Grain: midtones')),
-              DropdownMenuItem(value:3,child:Text('Grain: highlights')),
-            ]),
+            SegmentedButton<int>(segments:const [
+              ButtonSegment(value:0,label:Text('Skin')),
+              ButtonSegment(value:1,label:Text('Detail')),
+              ButtonSegment(value:2,label:Text('Grain')),
+            ],selected:{_tab},onSelectionChanged:_busy?null:(v)=>setState(()=>_tab=v.first)),
+            const SizedBox(height:12),
+            if(_tab==0)...[
+              const Text('Tap the photograph to select a skin area. Manual selection; inspect edges before export.',style:TextStyle(fontSize:12,color:Colors.white70)),
+              _slider('Area radius',_radius,(v)=>_radius=v,min:.05,max:.8),
+              _slider('Even tone',_smooth,(v)=>_smooth=v),
+            ],
+            if(_tab==1)...[
+              _slider('Colour noise',_clean,(v)=>_clean=v),
+              _slider('Subtle sharpness',_sharpen,(v)=>_sharpen=v),
+              const Text('Inspect at 100%. No generated facial detail.',style:TextStyle(fontSize:12,color:Colors.white70)),
+            ],
+            if(_tab==2)...[
+              _slider('Amount',_grain,(v)=>_grain=v),
+              _slider('Size',_size,(v)=>_size=v,min:.5,max:3,divisions:25),
+              _slider('Roughness',_roughness,(v)=>_roughness=v),
+              DropdownButton<int>(value:_target,isExpanded:true,onChanged:_busy?null:(v){if(v!=null)_change(()=>_target=v);},items:const [
+                DropdownMenuItem(value:0,child:Text('Grain: balanced')),
+                DropdownMenuItem(value:1,child:Text('Grain: shadows')),
+                DropdownMenuItem(value:2,child:Text('Grain: midtones')),
+                DropdownMenuItem(value:3,child:Text('Grain: highlights')),
+              ]),
+            ],
+            Align(alignment:Alignment.centerRight,child:TextButton(onPressed:_busy?null:()=>_change((){
+              _smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_roughness=.5;_target=0;
+            }),child:const Text('Reset all'))),
           ])),
           const Divider(height:1),
           Padding(padding:const EdgeInsets.fromLTRB(16,8,16,8),child:Row(children:[

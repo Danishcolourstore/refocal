@@ -563,6 +563,46 @@ static void test_grains_retouch(const std::string& dir) {
   CHECK(decode_image(proxy).px==decode_image(proxyEdited).px);
 }
 
+static void test_grains_finish(const std::string& dir) {
+  Rgb8 src; src.w=1400; src.h=1050;
+  src.px.resize(size_t(src.w)*size_t(src.h)*3);
+  for(int y=0;y<src.h;++y) for(int x=0;x<src.w;++x) {
+    auto* p=src.row(y)+size_t(x)*3;
+    p[0]=uint8_t(105+(x/7+y/13)%60);
+    p[1]=uint8_t(80+(x/7+y/13)%60);
+    p[2]=uint8_t(65+(x/7+y/13)%60);
+  }
+  const auto path=fs::join(dir,"finish-input.png");
+  {PngWriter writer(path,src.w,src.h); writer.write_rows(src.px.data(),src.h); writer.finish();}
+  const auto full=fs::join(dir,"finish-full.png"),tile=fs::join(dir,"finish-tile.png");
+  const std::string recipe=R"({"format":"png","smooth":0.4,"clean":0.3,"sharpen":0.3,"grain":0.6,"grainSize":1.8,"roughness":0.7})";
+  CHECK(enh_grains_retouch(path.c_str(),recipe.c_str(),full.c_str())==ENH_OK);
+  const std::string cr=recipe.substr(0,recipe.size()-1)+R"(,"inspectSide":512,"inspectX":0.5,"inspectY":0.5})";
+  CHECK(enh_grains_retouch(path.c_str(),cr.c_str(),tile.c_str())==ENH_OK);
+  const auto whole=decode_image(full),part=decode_image(tile);
+  CHECK(part.w==512 && part.h==512 && whole.w==src.w && whole.h==src.h);
+  if(part.w==512 && part.h==512 && whole.w==src.w && whole.h==src.h) {
+    bool same=true;
+    for(int y=0;y<512;++y) same=same && std::memcmp(part.row(y),whole.row(y+269)+size_t(444)*3,512*3)==0;
+    CHECK(same);
+  }
+  const auto local=fs::join(dir,"finish-local.png");
+  CHECK(enh_grains_retouch(path.c_str(),R"({"format":"png","smooth":1,"radius":0.1})",local.c_str())==ENH_OK);
+  const auto loc=decode_image(local);
+  CHECK(loc.w==src.w && loc.h==src.h);
+  if(loc.w==src.w && loc.h==src.h) {
+    bool same=true;
+    for(int y=0;y<src.h;++y) for(int x=0;x<src.w;++x)
+      if(x<500 || x>900 || y<325 || y>725)
+        same=same && std::memcmp(loc.row(y)+size_t(x)*3,src.row(y)+size_t(x)*3,3)==0;
+    CHECK(same);
+  }
+  const auto repeat=fs::join(dir,"finish-repeat.png");
+  CHECK(enh_grains_retouch(path.c_str(),recipe.c_str(),repeat.c_str())==ENH_OK);
+  CHECK(decode_image(repeat).px==whole.px);
+  CHECK(whole.px!=src.px);
+}
+
 int main(int argc, char** argv) {
   std::string dir = argc > 1 ? argv[1] : "test-work-codecs";
   fs::remove_tree(dir);
@@ -576,6 +616,7 @@ int main(int argc, char** argv) {
   test_prefixed_exif(dir);
   test_jpeg_quality(dir);
   test_grains_retouch(dir);
+  test_grains_finish(dir);
   (void)std::printf("test_codecs: %d failures\n", fails);
   return fails ? 1 : 0;
 }

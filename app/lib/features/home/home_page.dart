@@ -46,8 +46,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       // ADR-0017: benchmark (or its cached result) in the background once the app is up.
       ref.read(tierProvider.future).ignore();
       // ADR-0027: the app update check starts with the app; "What's new" once after one.
-      ref.read(appUpdateProvider);
-      unawaited(showWhatsNew(context, ref));
+      // Grains beta: no upstream update prompts.
     });
   }
 
@@ -249,8 +248,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         data: (e) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           children: [
-            const AppUpdateCard(),
-            ?_packUpdates(l10n),
+            // No upstream update or model-pack promotion.
             if (!e.modelReady)
               Padding(
                 padding: const EdgeInsets.all(24),
@@ -281,21 +279,21 @@ class _HomePageState extends ConsumerState<HomePage> {
               const SizedBox(height: 24),
               Text('Import a photograph', style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 6),
-              const Text('Upscale or retouch. Keep your original photograph.', style: TextStyle(color: Color(0xFFB7B7B7))),
+              const Text('Refine only what needs refining.', style: TextStyle(color: Color(0xFFB7B7B7))),
               const SizedBox(height: 24),
             ],
             _WorkspaceCard(
-              icon: Icons.auto_awesome_outlined,
-              title: 'Upscale & Enhance',
-              subtitle: 'Original size, 2× or 4× · detail and noise reduction',
-              onTap: _picking || !ready ? null : () => _pick(several: false),
+              icon: Icons.tune,
+              title: 'Finish photograph',
+              subtitle: 'Skin · Detail · Grain',
+              onTap: _picking ? null : () => context.push('/retouch'),
             ),
             const SizedBox(height: 12),
             _WorkspaceCard(
-              icon: Icons.tune,
-              title: 'Retouch',
-              subtitle: 'Skin tone, texture and local adjustments',
-              onTap: _picking ? null : () => context.push('/retouch'),
+              icon: Icons.photo_size_select_large,
+              title: 'Optional upscale',
+              subtitle: 'Generated detail · use only when needed',
+              onTap: _picking || !ready ? null : () => _pick(several: false),
             ),
             const SizedBox(height: 24),
             const _Recent(),
