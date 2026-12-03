@@ -1,0 +1,31 @@
+name: Grains iPhone validation
+on:
+  push:
+    branches: [grains-ios-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: grains-ios-validation
+  cancel-in-progress: true
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build native iOS framework
+        run: bash native/tools/build_xcframework.sh
+      - name: Configure Flutter
+        run: |
+          echo "$PWD/flutter/bin" >> "$GITHUB_PATH"
+          flutter/bin/flutter --version
+      - name: Prepare bundled models
+        run: bash tools/models/fetch.sh
+      - name: Resolve Flutter packages
+        run: flutter pub get
+      - name: Build iPhone app without signing
+        working-directory: app
+        run: flutter build ios --release --no-codesign
