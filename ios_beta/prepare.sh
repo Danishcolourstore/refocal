@@ -19,6 +19,9 @@ d.update(CFBundleDisplayName='REFINE', CFBundleName='REFINE',
  NSPhotoLibraryUsageDescription='Select photographs to retouch locally on your device.',
  NSPhotoLibraryAddUsageDescription='Save a retouched copy when you choose to export.')
 with p.open('wb') as f: plistlib.dump(d,f)
-# Generate the approved optical mark as a raster asset with macOS CoreGraphics via Swift.
+
 PY
-# Keep standard Flutter placeholder icon for this initial compile check; replace before TestFlight.
+cp "$ROOT/ios_beta/native/AppDelegate.swift" "$DEST/ios/Runner/AppDelegate.swift"
+# Compile the checksum-pinned Core ML model on macOS; no model binary committed.
+bash "$ROOT/ios_beta/prepare_model.sh" "$DEST"
+# Keep the standard Flutter placeholder icon until branding assets are verified.

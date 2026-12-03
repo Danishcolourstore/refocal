@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'retouch_page.dart';
+import 'upscale_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +20,23 @@ class RefineBeta extends StatelessWidget {
       scaffoldBackgroundColor:const Color(0xFF101010),
       appBarTheme:const AppBarTheme(backgroundColor:Color(0xFF171717),foregroundColor:Color(0xFFF1EDE5),surfaceTintColor:Colors.transparent),
     ),
-    home:const RetouchPage(),
+    home:const RefineWorkspace(),
+  );
+}
+
+class RefineWorkspace extends StatefulWidget {
+  const RefineWorkspace({super.key});
+  @override
+  State<RefineWorkspace> createState()=>_RefineWorkspaceState();
+}
+class _RefineWorkspaceState extends State<RefineWorkspace> {
+  int _index=0;
+  @override
+  Widget build(BuildContext context)=>Scaffold(
+    body:IndexedStack(index:_index,children:const [UpscalePage(),RetouchPage()]),
+    bottomNavigationBar:NavigationBar(selectedIndex:_index,onDestinationSelected:(i)=>setState(()=>_index=i),destinations:const [
+      NavigationDestination(icon:Icon(Icons.auto_awesome_outlined),label:'Enhance'),
+      NavigationDestination(icon:Icon(Icons.tune),label:'Retouch'),
+    ]),
   );
 }

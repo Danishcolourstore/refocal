@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart' as share;
 import 'retouch_engine.dart';
@@ -130,6 +131,24 @@ class _RetouchPageState extends State<RetouchPage> {
       if(mounted) setState(()=>_busy=false);
     }
   }
+  Future<void> _findFace() async {
+    if(_before==null || _busy) return;
+    setState((){_busy=true;_error=null;});
+    try {
+      final faces=await const MethodChannel('com.colourstore.refine/native').invokeMethod<List<dynamic>>('faces',_before!);
+      if(!mounted) return;
+      if(faces==null || faces.isEmpty) {setState(()=>_error='No face found. Select an area manually.');return;}
+      final f=Map<String,dynamic>.from(faces.first as Map);
+      final x=(f['x'] as num).toDouble(), y=(f['y'] as num).toDouble();
+      final w=(f['w'] as num).toDouble(), h=(f['h'] as num).toDouble();
+      _change((){
+        _local=true;
+        _x=x+w/2;_y=y+h/2;
+        _radius=(math.max(w*_w,h*_h)*.52/math.min(_w,_h)).clamp(.05,.8).toDouble();
+      });
+    } catch(e){if(mounted)setState(()=>_error='Face selection unavailable: $e');}
+    finally {if(mounted)setState(()=>_busy=false);}
+  }
   void _change(VoidCallback f) => setState((){f();_dirty=true;});
   Widget _slider(String label,double value,ValueChanged<double> update,{double min=0,double max=1,int divisions=100}) =>
     Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -171,6 +190,8 @@ class _RetouchPageState extends State<RetouchPage> {
             Text(_dirty?'Preview out of date':(_original?'Original':'Preview')),
           ]),
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Selected area'),subtitle:const Text('Tap photo to move a feathered circle. Off applies globally.'),value:_local,onChanged:_busy?null:(v)=>_change(()=>_local=v)),
+          OutlinedButton.icon(onPressed:_busy?null:_findFace,icon:const Icon(Icons.face_retouching_natural),label:const Text('Select largest face')),
+          const Text('Face selection is a guide, not a skin mask. Adjust the circle to protect eyes, lips and hair.'),
           if(_local) _slider('Area radius',_radius,(v)=>_radius=v,min:.05,max:.8),
           const Divider(),
           const Text('RETOUCH',style:TextStyle(letterSpacing:2,fontWeight:FontWeight.w600)),
