@@ -10,7 +10,8 @@ import '../../bootstrap/engine.dart';
 import 'retouch_engine.dart';
 
 class RetouchPage extends ConsumerStatefulWidget {
-  const RetouchPage({super.key});
+  const RetouchPage({super.key, this.input});
+  final String? input;
   @override
   ConsumerState<RetouchPage> createState()=>_RetouchPageState();
 }
@@ -27,22 +28,35 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if(widget.input != null) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if(mounted) _pick(source:widget.input);
+    });
+  }
+
+  @override
   void dispose() {
     final d=_dir;
     if(d!=null && !_busy) { d.delete(recursive:true).catchError((Object _) => d); }
     super.dispose();
   }
 
-  Future<void> _pick() async {
+  Future<void> _pick({String? source}) async {
     setState((){_busy=true;_error=null;});
     Directory? temp;
     try {
       final platform=ref.read(platformApiProvider);
       final dirs=await platform.getDirs();
       temp=await Directory(dirs.cache).createTemp('refine-retouch-');
-      final picked=await platform.pickImages(temp.path,1);
-      if(picked.images.isEmpty) return;
-      final path=picked.images.first.path;
+      final String path;
+      if(source != null) {
+        path=(await File(source).copy('${temp.path}/source_image')).path;
+      } else {
+        final picked=await platform.pickImages(temp.path,1);
+        if(picked.images.isEmpty) return;
+        path=picked.images.first.path;
+      }
       final image=await _decode(path,preview:true);
       late final Uint8List bytes;
       final w=image.width,h=image.height;

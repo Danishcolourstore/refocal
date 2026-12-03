@@ -278,21 +278,26 @@ class _HomePageState extends ConsumerState<HomePage> {
             ],
             const _Recent(),
             // 06 §6: an empty screen says what to do, in one line.
-            if (empty && e.modelReady)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 96, horizontal: 24),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.photo_outlined,
-                      size: 64,
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(l10n.homeEmpty, textAlign: TextAlign.center, style: title),
-                  ],
-                ),
-              ),
+            if (empty && e.modelReady) ...[
+              const SizedBox(height: 24),
+              Text('Your photographic workspace', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 6),
+              const Text('Enhance detail. Refine skin. Preserve character.', style: TextStyle(color: Color(0xFFB7B7B7))),
+              const SizedBox(height: 24),
+            ],
+            _WorkspaceCard(
+              icon: Icons.auto_awesome_outlined,
+              title: 'Enhance & Restore',
+              subtitle: 'Resolution, clarity and optional face recovery',
+              onTap: _picking || !ready ? null : () => _pick(several: false),
+            ),
+            const SizedBox(height: 12),
+            _WorkspaceCard(
+              icon: Icons.tune,
+              title: 'Retouch & Texture',
+              subtitle: 'Frequency separation, dodge & burn and film grain',
+              onTap: _picking ? null : () => context.push('/retouch'),
+            ),
           ],
         ),
       ),
@@ -303,21 +308,45 @@ class _HomePageState extends ConsumerState<HomePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FilledButton(
-                onPressed: _picking || !ready ? null : () => _pick(several: false),
-                child: Text(l10n.homeChoosePhoto),
-              ),
-              OutlinedButton.icon(
-                onPressed: _picking ? null : () => context.push('/retouch'),
-                icon: const Icon(Icons.tune),
-                label: const Text('Retouch & Texture'),
-              ),
               TextButton(
                 onPressed: _picking || !ready ? null : () => _pick(several: true),
                 child: Text(l10n.homeChooseSeveral),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkspaceCard extends StatelessWidget {
+  const _WorkspaceCard({required this.icon, required this.title, required this.subtitle, required this.onTap});
+  final IconData icon;
+  final String title, subtitle;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final c=Theme.of(context).colorScheme;
+    return Material(
+      color: const Color(0xFF202020),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFF353535))),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Row(children: [
+            Icon(icon, color: c.primary, size: 30),
+            const SizedBox(width: 16),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 5),
+              Text(subtitle, style: const TextStyle(color: Color(0xFFB7B7B7), fontSize: 12)),
+            ])),
+            const SizedBox(width: 8),
+            Icon(Icons.arrow_forward_ios, size: 16, color: c.primary),
+          ]),
         ),
       ),
     );

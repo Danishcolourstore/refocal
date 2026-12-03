@@ -87,7 +87,11 @@ Future<bool> offerPacks(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            const Icon(Icons.download_for_offline_outlined, size: 36, color: Color(0xFFD4C6AD)),
+            const SizedBox(height: 14),
+            Text(title, style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 6),
+            const Text('Enable this feature with a one-time download. Processing remains on your device.', style: TextStyle(color: Color(0xFFB7B7B7))),
             const SizedBox(height: 8),
             Text(
               size == null
@@ -105,7 +109,7 @@ Future<bool> offerPacks(
             const SizedBox(height: 16),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(l10n.modelsDownload),
+              child: const Text('Download & Enable'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -135,8 +139,8 @@ Future<bool> offerPacks(
     }
     for (final p in packs) {
       if (!context.mounted) return false;
-      final title = p.titleFor(lang);
-      if (!await consentTo(context, manager, p, title, () => manager.licenseText(p))) return false;
+      final modelTitle = p.titleFor(lang);
+      if (!await consentTo(context, manager, p, modelTitle, () => manager.licenseText(p))) return false;
     }
     for (final p in packs) {
       await models.install(p);
@@ -146,7 +150,9 @@ Future<bool> offerPacks(
     return false;
   }
   final installed = {for (final i in await manager.repo.installed()) i.id};
-  return ids.every(installed.contains);
+  final ready = ids.every(installed.contains);
+  if (context.mounted) tell(ready ? 'Feature ready. Tap Enhance to apply.' : 'Download incomplete. Tap the feature to retry.');
+  return ready;
 }
 
 Future<bool> _slowConfirmed(BuildContext context, AppLocalizations l10n) async =>

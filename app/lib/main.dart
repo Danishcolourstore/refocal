@@ -40,7 +40,7 @@ final _router = GoRouter(
       path: '/editor',
       builder: (_, s) => EditorPage(args: s.extra! as EditorArgs),
     ),
-    GoRoute(path: '/retouch', builder: (_, _) => const RetouchPage()),
+    GoRoute(path: '/retouch', builder: (_, s) => RetouchPage(input: s.extra as String?)),
     GoRoute(path: '/history', builder: (_, _) => const HistoryPage()),
     GoRoute(
       path: '/history/entry',
@@ -91,6 +91,22 @@ class RefocalApp extends ConsumerWidget {
           surfaceTintColor: Colors.transparent,
         ),
         fontFamily: 'sans-serif',
+        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 52),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        )),
+        outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 50),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        )),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Color(0xFF171717), modalBackgroundColor: Color(0xFF171717),
+          showDragHandle: true, surfaceTintColor: Colors.transparent,
+        ),
+        dialogTheme: const DialogThemeData(
+          backgroundColor: Color(0xFF202020), surfaceTintColor: Colors.transparent,
+        ),
       ),
       themeMode: ThemeMode.dark,
       locale: code == null ? null : Locale(code),

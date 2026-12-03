@@ -166,12 +166,8 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     );
     // 06 §1, §7: the photo on a dark canvas, the controls in a panel below it (Apple's Photos).
     final base = Theme.of(context);
-    final canvas = _canvas = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: base.colorScheme.primary,
-        brightness: Brightness.dark,
-        surface: Colors.black,
-      ),
+    final canvas = _canvas = base.copyWith(
+      scaffoldBackgroundColor: Colors.black,
     );
     // Back closes an open panel first, as its Done does; only then it leaves the photo.
     final panel = (state is Idle || state is AskUser) && (_adjusting || _picking);
@@ -190,7 +186,11 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         child: Builder(
           builder: (context) => Scaffold(
             backgroundColor: Colors.black,
-            appBar: AppBar(backgroundColor: Colors.black, actions: [?_menu(state, ctl, l10n)]),
+            appBar: AppBar(
+              backgroundColor: Colors.black,
+              title: const Text('REFINE', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 4)),
+              actions: [?_menu(state, ctl, l10n)],
+            ),
             body: SafeArea(
               top: false,
               child: Column(
@@ -815,7 +815,18 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       padding: const EdgeInsets.only(top: 8),
       child: Semantics(
         liveRegion: true,
-        child: Text(text, textAlign: TextAlign.center, style: _canvas.textTheme.bodySmall),
+        child: Tooltip(
+          message: text,
+          child: Text(
+            switch (ref.watch(autoProvider(widget.input))) {
+              AsyncData() => 'Automatic enhancement selected',
+              AsyncError() => 'Choose your preferred enhancement',
+              _ => 'Analyzing photograph…',
+            },
+            textAlign: TextAlign.center,
+            style: _canvas.textTheme.bodySmall,
+          ),
+        ),
       ),
     );
   }
@@ -842,7 +853,13 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         if (hint != null) Text(hint, textAlign: TextAlign.center, style: small),
         const SizedBox(height: 8),
         _modeBar(l10n),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () => context.push('/retouch', extra: widget.input),
+          icon: const Icon(Icons.tune, size: 18),
+          label: const Text('Retouch & Texture'),
+        ),
+        const SizedBox(height: 8),
         FilledButton(
           onPressed: _waiting
               ? null
@@ -875,7 +892,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         label: label,
         selected: _matches(b.recipe),
         download: download,
-        onTap: download != null ? () {} : () => _choose(b.recipe, label),
+        onTap: download != null ? null : () => _choose(b.recipe, label),
       );
     }
 
@@ -1547,18 +1564,26 @@ class _Tool extends StatelessWidget {
           )
         : Icon(icon, color: color);
     return Expanded(
-      child: Semantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Semantics(
         button: true,
         selected: selected,
         value: switch (download?.value) {
           final v? => AppLocalizations.of(context).modelsDownloading((v * 100).round()),
           _ => null,
         },
-        child: InkWell(
+        child: Material(
+          color: selected ? const Color(0xFF34302A) : const Color(0xFF202020),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: selected ? scheme.primary : const Color(0xFF353535)),
+          ),
+          child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
+            constraints: const BoxConstraints(minHeight: 68),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
               child: Column(
@@ -1567,7 +1592,7 @@ class _Tool extends StatelessWidget {
                   SizedBox(height: 32, child: Center(child: glyph)),
                   const SizedBox(height: 4),
                   Text(
-                    label,
+                    download == null ? label : (download.value == null ? 'Preparing…' : '${(download.value! * 100).round()}%'),
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color),
@@ -1577,6 +1602,8 @@ class _Tool extends StatelessWidget {
             ),
           ),
         ),
+        ),
+      ),
       ),
     );
   }

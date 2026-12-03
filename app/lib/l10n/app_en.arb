@@ -68,7 +68,7 @@
       }
     }
   },
-  "enhance": "Enhance",
+  "enhance": "Enhance Photo",
   "aiDisclaimer": "AI adds plausible detail that was not in the original photo.",
   "stageWaiting": "Waiting…",
   "stageReading": "Opening the photo…",
@@ -586,8 +586,8 @@
   "denoiseNone": "Off",
   "denoiseStandard": "Standard",
   "denoiseStrong": "Strong",
-  "presetPortrait": "Portrait",
-  "presetOldPhoto": "Old photo",
+  "presetPortrait": "Face Recovery",
+  "presetOldPhoto": "Photo Restore",
   "recipeFaces": "faces {percent}%",
   "@recipeFaces": {
     "placeholders": {
@@ -661,7 +661,7 @@
   "tierCpu": "processor",
   "tierUnknown": "Not measured: T0, the safe one",
   "tierMeasuring": "Measuring…",
-  "autoChip": "Auto",
+  "autoChip": "Smart Enhance",
   "autoAnalyzing": "Analysing…",
   "autoFailed": "Auto isn't available for this photo",
   "autoFaces": "faces: {count}",
@@ -805,7 +805,7 @@
   "srModelAnime": "Anime and art",
   "editorScale": "Scale",
   "@editorScale": {"description": "Label of the scale tool in the editor's bottom bar (06 §3.2)."},
-  "editorAdjust": "Adjust",
+  "editorAdjust": "Fine Tune",
   "@editorAdjust": {"description": "The editor's tool that opens the fine settings panel, like Adjust in Apple's Photos (06 §3.2)."},
   "editorDone": "Done",
   "@editorDone": {"description": "Closes the editor's Adjust panel."},
@@ -844,13 +844,13 @@
   "editorRedo": "Change",
   "fragmentPickHint": "Tap the photo to choose the part",
   "fragmentShow": "Preview",
-  "packOfferBody": "This needs a model, {size}.",
+  "packOfferBody": "Download size: {size}",
   "@packOfferBody": {"placeholders": {"size": {"type": "String"}}},
-  "packOfferBodyNoSize": "This needs a model from the internet.",
+  "packOfferBodyNoSize": "An internet connection is needed for this one-time download.",
   "packOfferNonCommercial": "For non-commercial use only.",
   "packUnavailable": "The model is not available right now.",
   "packSlow": "This model will be slow on this phone: minutes per photo.",
-  "bannerDownloading": "Downloading a model… {percent}%",
+  "bannerDownloading": "Preparing enhancement… {percent}%",
   "@bannerDownloading": {
     "placeholders": {
       "percent": {
@@ -858,7 +858,7 @@
       }
     }
   },
-  "bannerDone": "Model ready",
+  "bannerDone": "Enhancement ready",
   "bannerBackToPhoto": "Back to photo",
   "modelsBy": "by {author}",
   "@modelsBy": {
