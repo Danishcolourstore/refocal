@@ -1,0 +1,26 @@
+name: REFINE iOS retouch compile check
+on:
+  push:
+    branches: [refine-ios-beta]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: git submodule update --init flutter
+      - run: echo "$PWD/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter --version && xcodebuild -version
+      - run: bash ios_beta/prepare.sh "$RUNNER_TEMP/refine-ios"
+      - name: Resolve dependencies and test engine
+        working-directory: ${{ runner.temp }}/refine-ios
+        run: |
+          flutter pub get
+          flutter test
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Compile unsigned iOS device app
+        working-directory: ${{ runner.temp }}/refine-ios
+        run: flutter build ios --release --no-codesign
