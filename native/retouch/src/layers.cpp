@@ -76,17 +76,60 @@ static std::map<std::string, cv::Mat> luminance_layers(const cv::Mat& Y, const c
   cv::Mat g_p = gauss(Y, px(iod, K::PORE_SIGMA)), g_f = gauss(Y, px(iod, K::FINE_SIGMA)),
           g_b = gauss(Y, px(iod, K::BLOTCH_SIGMA, 2.0));
   cv::Mat pores = Y - g_p, fine = g_p - g_f, blotch = g_f - g_b;
-  const double t = std::max(1e-3, 1.3 * robust_std(masked_values(blotch, m > 0.5)));
-  cv::Mat compressed(blotch.size(), CV_32F);
-  for (int y = 0; y < blotch.rows; ++y)
-    for (int x = 0; x < blotch.cols; ++x)
-      compressed.at<float>(y, x) = float(t * std::tanh(blotch.at<float>(y, x) / t));
   std::map<std::string, cv::Mat> out;
   out["texture"] = 0.5f * pores.mul(m);
   out["smoothing"] = lock_mean(-0.65f * fine.mul(m), m);
   out["even_tone"] = lock_mean(-0.70f * blotch.mul(m), m);
-  out["dodge_burn"] = lock_mean((compressed - blotch).mul(m) * 1.2f, m);
   return out;
+}
+
+// Retoucher-style dodge & burn, as a colour (ratio) layer so skin hue never shifts.
+// 1. Micro D&B: small light/dark irregularities (0.006-0.06 IOD) evened out, edge-aware.
+// 2. Volumes: the face's own large-scale light and shadow lifted a little, plus soft highlights.
+// Worked in log brightness, then mean-locked: the face gets depth, never whiter overall.
+static cv::Mat dodge_burn_layer(const cv::Mat& rgb, const cv::Mat& Y, const cv::Mat& m, const Face& face, double iod) {
+  const cv::Mat core = m > 0.5;
+  if (cv::countNonZero(core) < 100) return zeros_like(rgb);
+  const cv::Mat mf = m;
+  cv::Mat lY;
+  cv::log(cv::max(Y, 0.0) + 0.02, lY);
+  cv::Mat g1 = gauss(lY, px(iod, 0.006, 0.7));
+  cv::Mat g2 = gauss(lY, px(iod, 0.020, 1.0));
+  cv::Mat g3 = masked_gauss(lY, mf, px(iod, 0.060, 2.0));
+  cv::Mat d = cv::Mat::zeros(lY.size(), CV_32F);
+  const std::pair<cv::Mat, double> bands[] = {{g1 - g2, 0.75}, {g2 - g3, 0.65}};
+  for (const auto& [band, strength] : bands) {
+    const double sd = robust_std(masked_values(band, core)) + 1e-4;
+    cv::Mat q = band / (2.2 * sd);
+    cv::Mat keep = 1.0 / (1.0 + q.mul(q));      // big deviations = structure -> kept
+    d -= strength * band.mul(keep);
+  }
+  cv::Mat f1 = masked_gauss(lY, mf, px(iod, 0.12, 3.0));
+  cv::Mat f2 = masked_gauss(lY, mf, px(iod, 0.50, 8.0));
+  cv::Mat form = f1 - f2;
+  const double sdf = robust_std(masked_values(form, core)) + 1e-4;
+  cv::Mat th(form.size(), CV_32F);
+  for (int y = 0; y < form.rows; ++y)
+    for (int x = 0; x < form.cols; ++x) th.at<float>(y, x) = std::tanh(form.at<float>(y, x) / float(1.5 * sdf));
+  d += 0.30 * sdf * th;
+  cv::Mat hl = cv::Mat::zeros(lY.size(), CV_32F);
+  const std::pair<int, double> spots[] = {{6, 0.10}, {197, 0.09}, {195, 0.07}, {151, 0.22}, {9, 0.14},
+                                          {117, 0.16}, {346, 0.16}, {175, 0.13}};
+  for (const auto& [idx, r] : spots) {
+    const cv::Point2f p = face.lm[idx];
+    cv::circle(hl, cv::Point(pyround(p.x), pyround(p.y)), std::max(2, pyint(r * iod)), cv::Scalar(1.0), -1);
+  }
+  hl = gauss(hl, px(iod, 0.10, 3.0));
+  double hmax;
+  cv::minMaxLoc(hl, nullptr, &hmax);
+  hl /= std::max(hmax, 1e-6);
+  d += 0.9 * sdf * hl;
+  d = d.mul(mf);
+  d = gauss(d, px(iod, 0.002, 0.5));
+  d -= (cv::sum(d.mul(mf))[0] / std::max(cv::sum(mf)[0], 1.0)) * mf;   // anti-whitening
+  cv::Mat e;
+  cv::exp(d, e);
+  return rgb.mul(expand3(e - 1.0));
 }
 
 static cv::Mat even_colour_layer(const cv::Mat& lab, const cv::Mat& m, double iod) {
@@ -130,8 +173,9 @@ static cv::Mat blemish_layer(const cv::Mat& rgb, const cv::Mat& Y, const cv::Mat
   cand.convertTo(cand01, CV_8U, 1.0 / 255.0);
   cv::Mat lbl, stats, cent;
   const int n = cv::connectedComponentsWithStats(cand01, lbl, stats, cent, 8);
-  const double rmin = px(iod, K::SPOT_MIN_R * 1.4, 0.8), rmax = px(iod, K::SPOT_MAX_R, 2.0);
-  const double amin = CV_PI * rmin * rmin * 0.5, amax = CV_PI * rmax * rmax;
+  // smallest blemish ~1% of the eye distance: anything smaller is a pore and stays
+  const double rmin = px(iod, K::SPOT_MIN_R * 2.5, 0.8), rmax = px(iod, K::SPOT_MAX_R, 2.0);
+  const double amin = CV_PI * rmin * rmin * 0.7, amax = CV_PI * rmax * rmax;
   cv::Mat lf = gauss(Y, px(iod, 0.03, 1.0));
   // np.gradient: central differences inside, one-sided at the edges
   cv::Mat grad(lf.size(), CV_32F);
@@ -232,67 +276,101 @@ static cv::Mat blemish_layer(const cv::Mat& rgb, const cv::Mat& Y, const cv::Mat
 
 // ---------------------------------------------------------------------------------------- shine
 static cv::Mat shine_layer(const cv::Mat& rgb, const cv::Mat& Y, const cv::Mat& lab, const cv::Mat& m, double iod) {
+  // Oily shine / hot spots: brightness above the surrounding skin, low in colour. Pulled down toward
+  // the local skin level (not erased), colour restored to the skin's.
   const cv::Mat core = m > 0.5;
   if (cv::countNonZero(core) < 50) return zeros_like(rgb);
-  cv::Mat lf = gauss(Y, px(iod, K::SHINE_SIGMA));
-  const auto lfc = masked_values(lf, core);
-  const double ref = median(lfc), p90 = percentile(lfc, 92);
-  const double thr = ref + 0.55 * (p90 - ref) + 0.015;
-  cv::Mat excess = cv::max(lf - thr, 0.0);
-  cv::Mat abg = gauss(ab_of(lab), px(iod, K::SHINE_SIGMA));
+  cv::Mat hi = gauss(Y, px(iod, 0.012, 0.8));
+  cv::Mat b10 = masked_gauss(Y, m, px(iod, 0.10, 3.0));
+  cv::Mat b30 = masked_gauss(Y, m, px(iod, 0.30, 6.0));
+  const auto hic = masked_values(hi, core);
+  const double ref = median(hic);
+  const double spread = percentile(hic, 90) - ref + 1e-3;
+  cv::Mat gate = clip((hi - ref) / (0.5 * spread), 0, 1);
+  cv::Mat small = cv::max(hi - b10 - 0.15 * spread, 0.0);
+  cv::Mat broad = cv::max(b10 - b30 - 0.10 * spread, 0.0).mul(clip((b10 - ref) / spread, 0, 1));
+  cv::Mat excess = small.mul(gate) + broad;
+  cv::Mat abg = gauss(ab_of(lab), px(iod, 0.012, 0.8));
   cv::Mat a0 = channel(abg, 0), b0 = channel(abg, 1);
   cv::Mat chroma;
   cv::sqrt(a0.mul(a0) + b0.mul(b0), chroma);
   const double cmed = median(masked_values(chroma, core));
-  cv::Mat specular = clip((cmed - chroma) / std::max(cmed, 1e-3) * 2.0 + 0.6, 0, 1);
+  cv::Mat specular = clip((cmed - chroma) / std::max(cmed, 1e-3) * 2.0 + 0.7, 0, 1);
   cv::Mat w = specular.mul(m);
-  cv::Mat dy = -0.75f * excess.mul(w);
+  cv::Mat w_smooth = gauss(w, px(iod, 0.05, 1.5));
+  cv::Mat dy = -0.85 * (small.mul(gate).mul(w) + broad.mul(w_smooth));
   const double am0 = median(masked_values(a0, core)), am1 = median(masked_values(b0, core));
-  cv::Mat k = clip(excess / 0.08, 0, 1).mul(w) * 0.5f;
+  cv::Mat k = clip(excess / 0.06, 0, 1).mul(w) * 0.6f;
   cv::Mat da = (am0 - a0).mul(k), db = (am1 - b0).mul(k);
   cv::Mat d = lab_delta(lab, cv::Mat(), da, db);
   return d + expand3(dy);
 }
 
 // ------------------------------------------------------------------------------------ features
-static cv::Mat crescents(const Face& face, cv::Size shape, double depth, double offset) {
-  cv::Mat mask = cv::Mat::zeros(shape, CV_32F);
-  for (const auto* lid : {&RIGHT_LOWER_LID, &LEFT_LOWER_LID}) {
-    auto top = pts(face, *lid);
-    for (auto& p : top) p.y += float(offset);
-    const int n = int(top.size());
-    std::vector<cv::Point2f> poly(top);
-    for (int i = n - 1; i >= 0; --i) {
-      const double lin = n > 1 ? CV_PI * i / double(n - 1) : 0.0;
-      const double prof = std::pow(std::sin(lin), 0.6);
-      poly.emplace_back(top[i].x, top[i].y + float(depth * (0.3 + 0.7 * prof)));
-    }
-    fill_poly(mask, poly);
-  }
-  return mask;
-}
-
+// Dark circles, eye by eye: lifted toward the cheek just below THAT eye, in Lab lightness, colour
+// pulled half way toward the cheek. Only low-frequency tone changes; kajal and lashes protected;
+// 15% of the natural shadow kept.
 static cv::Mat under_eye_layer(const cv::Mat& rgb, const cv::Mat& Y, const cv::Mat& lab, const cv::Mat& skin_raw,
                                const Face& face) {
   const double iod = face.iod();
   const cv::Size shape = Y.size();
-  cv::Mat eyes = cv::max(poly_mask(shape, pts(face, RIGHT_EYE)), poly_mask(shape, pts(face, LEFT_EYE)));
-  cv::Mat lash = feather(dilate_r(eyes, px(iod, 0.028)), px(iod, 0.01));
-  const double depth = 0.34 * iod;
-  cv::Mat zone = crescents(face, shape, depth, 0.03 * iod);
-  zone = feather(zone, px(iod, 0.045)).mul(1.0f - lash).mul(clip(skin_raw * 1.6, 0, 1));
-  cv::Mat cheek = crescents(face, shape, 0.22 * iod, depth + 0.1 * iod).mul(f32(skin_raw > 0.5));
-  if (cv::sum(zone)[0] < 5 || cv::sum(cheek)[0] < 5) return zeros_like(rgb);
   cv::Mat lf = gauss(Y, px(iod, 0.03));
-  const cv::Mat cm = cheek > 0;
-  const double ref = percentile(masked_values(lf, cm), 45);
-  cv::Mat lift = clip(ref - lf, 0, 0.35).mul(zone);
+  cv::Mat lfL = gauss(channel(lab, 0), px(iod, 0.03));
   cv::Mat ab = gauss(ab_of(lab), px(iod, 0.035));
   cv::Mat a0 = channel(ab, 0), b0 = channel(ab, 1);
-  const double ra = median(masked_values(a0, cm)), rb = median(masked_values(b0, cm));
-  cv::Mat z8 = zone * 0.8f;
-  cv::Mat d = lab_delta(lab, cv::Mat(), (float(ra) - a0).mul(z8), (float(rb) - b0).mul(z8));
-  return d + expand3(lift);
+  cv::Mat total = cv::Mat::zeros(shape, CV_32F), dL = cv::Mat::zeros(shape, CV_32F);
+  cv::Mat da = cv::Mat::zeros(shape, CV_32F), db = cv::Mat::zeros(shape, CV_32F);
+  const cv::Mat skin_ok = f32(skin_raw > 0.5);
+  const std::pair<const std::vector<int>*, const std::vector<int>*> eyes[] = {{&RIGHT_EYE, &RIGHT_LOWER_LID},
+                                                                              {&LEFT_EYE, &LEFT_LOWER_LID}};
+  for (const auto& [eye, lid] : eyes) {
+    cv::Mat eye_m = poly_mask(shape, pts(face, *eye));
+    auto top = pts(face, *lid);
+    const double depth = 0.40 * iod;
+    for (auto& p : top) p.y += float(0.012 * iod);
+    const int n = int(top.size());
+    std::vector<cv::Point2f> bot(n), ctop(n), cbot(n);
+    for (int i = 0; i < n; ++i) {
+      const double lin = n > 1 ? CV_PI * i / double(n - 1) : 0.0;
+      const double prof = std::pow(std::sin(lin), 0.6);
+      bot[i] = cv::Point2f(top[i].x, float(top[i].y + depth * (0.3 + 0.7 * prof)));
+      ctop[i] = cv::Point2f(bot[i].x, float(bot[i].y + 0.08 * iod));
+      cbot[i] = cv::Point2f(ctop[i].x, float(ctop[i].y + 0.22 * iod));
+    }
+    std::vector<cv::Point2f> zp(top), cp(ctop);
+    zp.insert(zp.end(), bot.rbegin(), bot.rend());
+    cp.insert(cp.end(), cbot.rbegin(), cbot.rend());
+    cv::Mat zone = cv::Mat::zeros(shape, CV_32F), cheek = cv::Mat::zeros(shape, CV_32F);
+    fill_poly(zone, zp);
+    fill_poly(cheek, cp);
+    cheek = cheek.mul(skin_ok);
+    if (cv::sum(zone)[0] < 5 || cv::sum(cheek)[0] < 5) continue;
+    const cv::Mat cm = cheek > 0;
+    const double ref = percentile(masked_values(lf, cm), 55);
+    const double refL = percentile(masked_values(lfL, cm), 55);
+    const double ra = median(masked_values(a0, cm)), rb = median(masked_values(b0, cm));
+    cv::Mat rim = dilate_r(eye_m, px(iod, 0.012));
+    cv::Mat kohl = f32((Y < 0.45 * ref) & (dilate_r(eye_m, px(iod, 0.07)) > 0));
+    cv::Mat protect = clip(rim + dilate_r(kohl, px(iod, 0.006)), 0, 1);
+    protect = feather(protect, px(iod, 0.008));
+    cv::Mat z = feather(zone, px(iod, 0.05)).mul(1.0f - protect).mul(clip(skin_raw * 1.6, 0, 1));
+    dL = cv::max(dL, clip(refL - lfL, 0, 18).mul(z) * 0.85f);
+    cv::Mat ta = a0 + (ra - a0) * 0.5, tb = b0 + (rb - b0) * 0.5;
+    const double c_ref = std::hypot(ra, rb);
+    cv::Mat c_t;
+    cv::sqrt(ta.mul(ta) + tb.mul(tb), c_t);
+    c_t += 1e-6;
+    cv::Mat f = cv::min(1.0, c_ref / c_t);
+    ta = ta.mul(f);
+    tb = tb.mul(f);
+    da += (ta - a0).mul(z);
+    db += (tb - b0).mul(z);
+    total = cv::max(total, z);
+  }
+  double tmax;
+  cv::minMaxLoc(total, nullptr, &tmax);
+  if (tmax <= 0) return zeros_like(rgb);
+  return lab_delta(lab, dL, da, db);
 }
 
 static cv::Mat teeth_layer(const cv::Mat& rgb, const cv::Mat& lab, const Face& face) {
@@ -476,17 +554,32 @@ static cv::Mat diffuse(int h, int w, double border_frac = 0.04) {
   return out;
 }
 
-cv::Mat abpn_skin_layer(const cv::Mat& crop, const AiRunner& ai) {
+// Run a model, reusing an earlier result for the same face when it was computed from an input at
+// least as detailed (preview -> export without running the model twice).
+static cv::Mat cached_run(AiModel model, const cv::Mat& crop, int size, const AiRunner& ai, AiCache* cache, int key,
+                          double tol = 1.0) {
+  const int side = std::max(crop.rows, crop.cols);
+  if (cache && key >= 0) {
+    auto it = cache->items.find({key, int(model)});
+    if (it != cache->items.end() && it->second.side >= tol * std::min(size, side)) return it->second.out;
+  }
+  cv::Mat out = ai(model, to_input(crop, size));
+  if (cache && key >= 0) cache->items[{key, int(model)}] = {out, side};
+  return out;
+}
+
+cv::Mat abpn_skin_layer(const cv::Mat& crop, const AiRunner& ai, AiCache* cache, int key) {
   const int h = crop.rows, w = crop.cols;
-  cv::Mat mg = clip(ai(AiModel::Generator, to_input(crop, 512)), 0, 1);
+  // the blend layer is smooth (no texture), so a slightly smaller preview input is fine to reuse
+  cv::Mat mg = clip(cached_run(AiModel::Generator, crop, 512, ai, cache, key, 0.6), 0, 1);
   cv::resize(mg, mg, cv::Size(w, h), 0, 0, cv::INTER_LINEAR);
   mg = (mg - cv::Scalar::all(0.5)).mul(expand3(diffuse(h, w))) + cv::Scalar::all(0.5);
   cv::Mat pred = (cv::Scalar::all(1.0) - 2.0f * mg).mul(crop).mul(crop) + (2.0f * mg).mul(crop);
   return pred - crop;
 }
 
-cv::Mat abpn_blemish_map(const cv::Mat& crop, const AiRunner& ai) {
-  cv::Mat logits = ai(AiModel::Detector, to_input(crop, 768));
+cv::Mat abpn_blemish_map(const cv::Mat& crop, const AiRunner& ai, AiCache* cache, int key) {
+  cv::Mat logits = cached_run(AiModel::Detector, crop, 768, ai, cache, key);
   cv::Mat prob;
   cv::exp(-logits, prob);
   prob = 1.0f / (1.0f + prob);
@@ -494,10 +587,51 @@ cv::Mat abpn_blemish_map(const cv::Mat& crop, const AiRunner& ai) {
   return prob;
 }
 
+// Both eye openings much darker than the skin and with no white of the eye showing.
+static bool sunglasses(const cv::Mat& lab, const Face& face, const FaceMasks& masks) {
+  cv::Mat L = channel(lab, 0);
+  const double skinL = masks.skin_lab_median[0];
+  const int H = L.rows, W = L.cols;
+  auto pyslice = [](int a, int b, int n) {   // numpy a:b with a >= 0
+    if (b < 0) b += n;
+    a = std::min(std::max(a, 0), n);
+    b = std::min(std::max(b, 0), n);
+    return std::make_pair(a, std::max(a, b));
+  };
+  int dark = 0;
+  for (const auto* loop : {&RIGHT_EYE, &LEFT_EYE}) {
+    cv::Mat poly = cv::Mat::zeros(L.size(), CV_8U);
+    std::vector<std::vector<cv::Point>> ps{round_pts(pts(face, *loop))};
+    cv::fillPoly(poly, ps, cv::Scalar(1));
+    const auto v = masked_values(L, poly);
+    if (v.size() < 10) continue;
+    double frac = 0;
+    for (float x : v) frac += x > skinL + 5;
+    frac /= double(v.size());
+    if (!(median(v) < skinL - 22 && frac < 0.03)) continue;
+    const auto p = pts(face, *loop);
+    double cx = 0, cy = 0;
+    for (const auto& q : p) { cx += q.x; cy += q.y; }
+    cx /= double(p.size());
+    cy /= double(p.size());
+    const int r = std::max(2, pyint(0.06 * face.iod()));
+    const int y = pyint(cy + 0.22 * face.iod());
+    const auto [r0, r1] = pyslice(std::max(0, y - r), y + r, H);
+    const auto [c0, c1] = pyslice(std::max(0, pyint(cx - 2 * r)), pyint(cx + 2 * r), W);
+    if (r1 > r0 && c1 > c0) {
+      cv::Mat band = L(cv::Range(r0, r1), cv::Range(c0, c1)).clone();
+      std::vector<float> bv(band.begin<float>(), band.end<float>());
+      if (median(bv) < skinL - 18) ++dark;
+    }
+  }
+  return dark == 2;
+}
+
 // ------------------------------------------------------------------------------ all layers of a face
 std::map<std::string, cv::Mat> build_face_layers(const cv::Mat& roi, const Face& face, const FaceMasks& masks,
                                                  bool keep_moles, const AiRunner& ai,
-                                                 std::vector<cv::Vec3d>* spots_out) {
+                                                 std::vector<cv::Vec3d>* spots_out, double scale, FullRes full,
+                                                 AiCache* cache, int face_index) {
   const double iod = face.iod();
   const cv::Mat& m = masks.skin;
   cv::Mat Y = luminance(roi), lab = rgb_to_lab(roi);
@@ -508,9 +642,15 @@ std::map<std::string, cv::Mat> build_face_layers(const cv::Mat& roi, const Face&
   auto layers = luminance_layers(Yh, m, iod);
   layers["blemish"] = bl;
   layers["even_colour"] = even_colour_layer(labh, m, iod);
+  layers["dodge_burn"] = dodge_burn_layer(healed, Yh, m, face, iod);
   layers["under_eye"] = under_eye_layer(healed, Yh, labh, masks.skin_raw.empty() ? m : masks.skin_raw, face);
   layers["teeth"] = teeth_layer(roi, lab, face);
   layers["eyes"] = eyes_layer(roi, lab, face);
+  if (sunglasses(lab, face, masks)) {
+    // dark lenses: no eyes to brighten, and their shadow is not a dark circle
+    layers["under_eye"] = zeros_like(layers["under_eye"]);
+    layers["eyes"] = zeros_like(layers["eyes"]);
+  }
   layers["neck_match"] = neck_match_layer(healed, labh, m, masks.face_area, masks.neck_area, iod);
   layers["shine"] = shine_layer(healed, Yh, labh, m, iod);
   if (ai) {
@@ -518,23 +658,46 @@ std::map<std::string, cv::Mat> build_face_layers(const cv::Mat& roi, const Face&
     cv::Rect cb = abpn_crop_box(face);
     const int cx0 = std::max(0, cb.x), cy0 = std::max(0, cb.y);
     const int cx1 = std::min(W, cb.x + cb.width), cy1 = std::min(H, cb.y + cb.height);
-    if (cx1 - cx0 > 32 && cy1 - cy0 > 32) {
+    const bool big_enough = std::max(cx1 - cx0, cy1 - cy0) / std::max(scale, 1e-6) >= kAbpnMinFaceSide;
+    if (big_enough && cx1 - cx0 > 32 && cy1 - cy0 > 32) {
       const cv::Rect C(cx0, cy0, cx1 - cx0, cy1 - cy0);
+      cv::Mat crop_ai = roi(C);
+      if (full.rgb && scale < 0.999) {
+        // feed the AI the full-resolution face: same cost, sharper input, reused for the export
+        const int FH = full.rgb->rows, FW = full.rgb->cols;
+        const int fx0 = pyint((full.ox + cx0) / scale), fy0 = pyint((full.oy + cy0) / scale);
+        const int fx1 = std::min(FW, pyint((full.ox + cx1) / scale)), fy1 = std::min(FH, pyint((full.oy + cy1) / scale));
+        if (fx1 - fx0 > 32 && fy1 - fy0 > 32) crop_ai = (*full.rgb)(cv::Rect(fx0, fy0, fx1 - fx0, fy1 - fy0));
+      }
       cv::Mat prob = cv::Mat::zeros(H, W, CV_32F);
-      abpn_blemish_map(roi(C), ai).copyTo(prob(C));
+      cv::Mat pm = abpn_blemish_map(crop_ai, ai, cache, face_index);
+      cv::resize(pm, pm, C.size(), 0, 0, cv::INTER_LINEAR);
+      pm.copyTo(prob(C));
       std::vector<cv::Vec3d> spots_ai;
       cv::Mat bl_ai = blemish_layer(roi, Y, lab, m, iod, keep_moles, prob, &spots_ai);
       layers["blemish_ai"] = bl_ai;
       spots.insert(spots.end(), spots_ai.begin(), spots_ai.end());
       cv::Mat healed_ai = roi + bl + bl_ai;
       cv::Mat d = cv::Mat::zeros(roi.size(), CV_32FC3);
-      abpn_skin_layer(clip01(healed_ai(C)), ai).copyTo(d(C));
+      abpn_skin_layer(clip01(healed_ai(C)), ai, cache, face_index < 0 ? -1 : face_index + 100000).copyTo(d(C));
       d = d.mul(expand3(m));
       std::vector<cv::Mat> dc;
       cv::split(d, dc);
       for (auto& c : dc) c = lock_mean(c, m);
       cv::merge(dc, d);
       layers["ai_skin"] = d;
+    }
+  }
+  const double ma = masks.skin_lab_median[1], mb = masks.skin_lab_median[2];
+  if (std::hypot(ma, mb) < 3.0) {
+    // black-and-white photo: keep every correction neutral grey (no tint)
+    for (auto& [k, v] : layers) {
+      if (v.channels() != 3) continue;
+      cv::Mat g;
+      cv::transform(v, g, cv::Matx13f(1.f / 3, 1.f / 3, 1.f / 3));
+      cv::Mat g3;
+      cv::merge(std::vector<cv::Mat>{g, g, g}, g3);
+      v = g3;
     }
   }
   for (auto& [k, v] : layers) v.convertTo(v, v.channels() == 1 ? CV_16FC1 : CV_16FC3);

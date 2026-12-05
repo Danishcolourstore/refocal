@@ -22,7 +22,7 @@ double Settings::weight(const std::string& layer) const {
 }
 
 RetouchJob::RetouchJob(cv::Mat rgb, std::vector<Face> faces, int preview_edge, AiRunner ai)
-    : rgb_(std::move(rgb)), faces_(std::move(faces)), ai_(std::move(ai)) {
+    : rgb_(std::move(rgb)), faces_(std::move(faces)), ai_(std::move(ai)), ai_cache_(std::make_shared<AiCache>()) {
   CV_Assert(rgb_.type() == CV_32FC3);
   preview_scale_ = std::min(1.0, double(preview_edge) / std::max(rgb_.rows, rgb_.cols));
 }
@@ -64,7 +64,8 @@ const LayerSet& RetouchJob::prepare(double scale, bool keep_moles) {
     FaceLayers fls;
     fls.box = box;
     std::vector<cv::Vec3d> spots;
-    fls.layers = build_face_layers(roi, fl, masks, keep_moles, ai_, &spots);
+    fls.layers = build_face_layers(roi, fl, masks, keep_moles, ai_, &spots, sx, FullRes{&rgb_, box.x, box.y},
+                                   ai_cache_.get(), int(n));
     masks.skin.convertTo(fls.skin, CV_16F);
     for (const auto& s : spots) fls.spots.push_back({s[0] + box.x, s[1] + box.y, s[2]});
     ls->faces.push_back(std::move(fls));

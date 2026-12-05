@@ -71,16 +71,29 @@ FaceMasks build_masks(const cv::Mat& roi, const Face& face, const std::vector<Fa
 
 // ---- layers.py / features.py ----------------------------------------------------------------
 cv::Mat lock_mean(const cv::Mat& dy, const cv::Mat& m);
+
+// AI results reused between preview and export for the same face (abpn._cached_run).
+struct AiCache {
+  struct Entry { cv::Mat out; int side; };
+  std::map<std::pair<int, int>, Entry> items;   // (face index, model) -> output
+};
+constexpr int kAbpnMinFaceSide = 220;   // full-resolution crop side below which the AI adds nothing visible
+
+struct FullRes {            // the full-resolution photo and this ROI's offset in the scaled image
+  const cv::Mat* rgb = nullptr;
+  int ox = 0, oy = 0;
+};
 std::map<std::string, cv::Mat> build_face_layers(const cv::Mat& roi, const Face& face, const FaceMasks& masks,
                                                  bool keep_moles, const AiRunner& ai,
-                                                 std::vector<cv::Vec3d>* spots_out);
+                                                 std::vector<cv::Vec3d>* spots_out, double scale = 1.0,
+                                                 FullRes full = {}, AiCache* cache = nullptr, int face_index = -1);
 void heal_disc(cv::Mat& img, double x, double y, double r);
 void apply_protect(cv::Mat& out, const cv::Mat& base, const std::vector<cv::Vec3d>& discs, double scale,
                    int ox, int oy);
 
 // ---- abpn.py ---------------------------------------------------------------------------------
 cv::Rect abpn_crop_box(const Face& f);
-cv::Mat abpn_skin_layer(const cv::Mat& crop, const AiRunner& ai);
-cv::Mat abpn_blemish_map(const cv::Mat& crop, const AiRunner& ai);
+cv::Mat abpn_skin_layer(const cv::Mat& crop, const AiRunner& ai, AiCache* cache = nullptr, int key = -1);
+cv::Mat abpn_blemish_map(const cv::Mat& crop, const AiRunner& ai, AiCache* cache = nullptr, int key = -1);
 
 }  // namespace cs::retouch

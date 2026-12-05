@@ -227,8 +227,11 @@ bool is_forehead_top(int idx) {
 }
 
 double Face::iod() const {
+  // Eye distance, but never less than face height / 2.9: in profiles and turned heads the
+  // eyes look close together and every size based on them would come out too small.
   const float dx = lm[RIGHT_IRIS].x - lm[LEFT_IRIS].x, dy = lm[RIGHT_IRIS].y - lm[LEFT_IRIS].y;
-  return std::sqrt(dx * dx + dy * dy);
+  const float hx = lm[10].x - lm[152].x, hy = lm[10].y - lm[152].y;
+  return std::max(double(std::sqrt(dx * dx + dy * dy)), double(std::sqrt(hx * hx + hy * hy)) / 2.9);
 }
 
 Face Face::scaled(double s) const {

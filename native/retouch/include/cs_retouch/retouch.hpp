@@ -1,6 +1,6 @@
 // Colour Store shared retouch core.
 //
-// C++ port of the Retouch Lab Python engine (reference/retouch_lab_v1), which is the
+// C++ port of the Retouch Lab Python engine (reference/retouch_lab_v1_1), which is the
 // photographic reference: every function here mirrors one function there, with the same
 // constants, so results can be checked against it (tools/retouch_parity.py).
 //
@@ -22,6 +22,7 @@
 namespace cs::retouch {
 
 constexpr int kLandmarks = 478;
+struct AiCache;
 
 struct Face {
   std::vector<cv::Point2f> lm;   // kLandmarks points, image pixels
@@ -42,9 +43,9 @@ extern const std::array<const char*, 13> kLayerNames;
 
 struct Settings {
   double global_intensity = 100;
-  double blemish = 85, even_tone = 45, even_colour = 35, dodge_burn = 35, smoothing = 20;
+  double blemish = 85, even_tone = 45, even_colour = 35, dodge_burn = 45, smoothing = 20;
   double texture = 50;  // 50 = original
-  double under_eye = 35, shine = 30, ai_skin = 60, teeth = 30, eyes = 25, neck_match = 40;
+  double under_eye = 45, shine = 45, ai_skin = 60, teeth = 30, eyes = 25, neck_match = 40;
   bool use_ai = true;
   bool keep_moles = true;
   std::vector<cv::Vec3d> heals;     // manual heal spots: x, y, r in full-res pixels
@@ -86,6 +87,7 @@ class RetouchJob {
   std::vector<Face> faces_;
   double preview_scale_;
   AiRunner ai_;
+  std::shared_ptr<AiCache> ai_cache_;
   std::map<long long, std::unique_ptr<LayerSet>> sets_;
 };
 

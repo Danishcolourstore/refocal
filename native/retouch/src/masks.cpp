@@ -73,6 +73,17 @@ FaceMasks build_masks(const cv::Mat& roi, const Face& face, const std::vector<Fa
   for (const auto* loop : {&RIGHT_EYE, &LEFT_EYE, &LIPS_OUTER}) fill_poly(eyes_lips, pts(f, *loop));
   cv::Mat sel = (sample > 0) & (eyes_lips == 0);
   if (cv::countNonZero(sel) < 20) sel = face_prior > 0;
+  // Beard, stubble, hair or deep shadow can sit on the sample points (profiles, bearded men).
+  // Skin is the brighter part of the face: drop sample pixels far below the face's typical brightness.
+  {
+    const cv::Mat face_px = (face_prior > 0.5) & (eyes_lips == 0);
+    if (cv::countNonZero(face_px) > 50) {
+      const double ref = percentile(masked_values(L, face_px), 70);
+      cv::Mat keep = sel & gt(L, ref - 22);
+      if (cv::countNonZero(keep) >= 20) sel = keep;
+      else sel = face_px & gt(L, ref - 22) & (L < ref + 15);
+    }
+  }
   const double mL = median(masked_values(L, sel)), ma = median(masked_values(a, sel)),
                mb = median(masked_values(b, sel));
   cv::Mat chroma;
@@ -113,6 +124,12 @@ FaceMasks build_masks(const cv::Mat& roi, const Face& face, const std::vector<Fa
   colour = colour.mul(clip((chroma - floor_m) / std::max(0.2 * cmed, 1.0), 0, 1));
   cv::Mat weak = clip(1.0 - chroma / std::max(0.4 * cmed, 1.0), 0, 1).mul(f32(core0)).mul(bright);
   colour = cv::max(colour, weak);
+  const bool mono = cmed < 3.0;
+  if (mono) {
+    // Black-and-white photo: there is no hue to go on. Use the face shape plus a brightness
+    // window around the skin; jewellery and hair are still caught by the texture rules below.
+    colour = clip((L - (mL - 30)) / 10.0, 0, 1).mul(clip(((mL + 30) - L) / 10.0, 0, 1));
+  }
   colour = blur101(colour, std::max(0.6, 0.01 * iod));
   cv::Mat skin = prior.mul(colour);
 
@@ -149,8 +166,9 @@ FaceMasks build_masks(const cv::Mat& roi, const Face& face, const std::vector<Fa
   const cv::Mat core = core0;   // same erosion of face_prior
   const cv::Mat outside = inprior & ~core, inside = inprior & core;
   cv::Mat busy = (outside & gt(energy, 3.5 * e_ref)) | (inside & gt(energy, 6.0 * e_ref));
-  cv::Mat bright2 = (L > mL + 12) & (chroma < 0.6 * cmed);
-  cv::Mat pearl = bright2 & (outside | gt(energy, 2.5 * e_ref)) & inprior;
+  cv::Mat bright2 = (L > mL + 12) & (mono ? cv::Mat(sz, CV_8U, cv::Scalar(255)) : cv::Mat(chroma < 0.6 * cmed));
+  // inside the face a smooth bright spot is skin shine, not a stone: needs strong fine detail
+  cv::Mat pearl = bright2 & (outside | gt(energy, 4.5 * e_ref)) & inprior;
   cv::Mat jewel = f32(vivid | gold | pearl | busy);
   prot = cv::max(prot, dilate_r(jewel, 0.03 * iod));
   cv::Mat prot_soft = feather(prot, 0.012 * iod);
