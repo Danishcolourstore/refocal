@@ -61,6 +61,7 @@ android {
             // AGP writes the git revision into META-INF/version-control-info.textproto; a build
             // from a tarball, a shallow or a dirty clone would differ (S8).
             vcsInfo { include = false }
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -99,6 +100,8 @@ dependencies {
     // Experimental on-device ABPN (standalone Interpreter, no cloud inference).
     implementation("com.google.ai.edge.litert:litert:1.4.1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
+    // Grains finishing: 478-point face landmarks on the phone (Apache-2.0).
+    implementation("com.google.mediapipe:tasks-vision:0.10.21")
     // The self-updater's async Pigeon API (the plugin has it too, at the same version).
     "githubImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

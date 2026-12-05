@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
           ?: FlutterEngine(context.applicationContext).also {
             FlavorSetup.register(it, context.applicationContext)
             AbpnBridge.register(it, context.applicationContext)
+            FaceMeshBridge.register(it, context.applicationContext)
             it.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
             FlutterEngineCache.getInstance().put(ENGINE_ID, it)
           }

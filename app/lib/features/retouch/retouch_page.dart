@@ -27,8 +27,16 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
   String? get _activePath=>_healEnabled?_healedPath:_path;
   String? get _activeProxy=>_healEnabled?_healedProxy:_proxyPath;
   Map<String,double> _aiRect={};
-  static const _abpn=MethodChannel('colourstore/abpn');
-  Map<String,Object?> get _skinOptions => _aiMap==null ? {'smooth':0.0} : {'smooth':0.0,'aiMap':_aiMap!,'aiStrength':_smooth,..._aiRect};
+  static const _facemesh=MethodChannel('colourstore/facemesh');
+  // Grains finishing: the Mac Retouch Lab engine, every face, run natively in preview and export.
+  static const _finishDefaults=<String,double>{'intensity':1,'blemish':.85,'smoothing':.20,'texture':.50,
+    'even_tone':.45,'even_colour':.35,'dodge_burn':.45,'under_eye':.45,'shine':.45};
+  List<List<double>>? _faces;
+  bool _finish=false,_keepMoles=true;
+  Map<String,double> _fs=Map.of(_finishDefaults);
+  Map<String,Object?> get _finishOptions => (_finish && (_faces?.isNotEmpty ?? false)) ? {'finish':{
+    'faces':_faces,'settings':{for(final e in _fs.entries) e.key:e.value*100,'keep_moles':_keepMoles}}} : const {};
+  Map<String,Object?> get _skinOptions => _aiMap==null ? {'smooth':0.0,..._finishOptions} : {'smooth':0.0,'aiMap':_aiMap!,'aiStrength':_smooth,..._aiRect,..._finishOptions};
   Timer? _previewTimer;
   bool _rendering=false;
   int _revision=0,_renderedRevision=0,_photoEpoch=0;
@@ -85,7 +93,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       _previewTimer?.cancel();
       _photoEpoch++;
       setState((){_dir=temp;_path=path;_before=image;_after=null;_proxyPath=proxy;_w=w;_h=h;
-        _aiMap=null;_aiRect={};_healedPath=null;_healedProxy=null;_healEnabled=false;_healNotice=null;_smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_radius=.22;_roughness=.5;_x=.5;_y=.5;_tab=0;
+        _aiMap=null;_aiRect={};_faces=null;_finish=false;_keepMoles=true;_fs=Map.of(_finishDefaults);_healedPath=null;_healedProxy=null;_healEnabled=false;_healNotice=null;_smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_radius=.22;_roughness=.5;_x=.5;_y=.5;_tab=0;
         _target=0;_local=true;_original=false;_revision=0;_renderedRevision=0;});
       _disposeAfterFrame(previousBefore);
       _disposeAfterFrame(previousAfter);
@@ -191,82 +199,29 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
       if(mounted) { setState(()=>_busy=false); _schedulePreview(); }
     }
   }
-  Future<void> _prepareAI() async {
-    if(!Platform.isAndroid || _proxyPath==null || _busy || _rendering) return;
+  Future<void> _findFaces() async {
+    if(!Platform.isAndroid || _path==null || _busy || _rendering) return;
     setState((){_busy=true;_error=null;});
     final dir=_dir!;
-    final mapPath='${dir.path}/abpn-map.f32';
+    final proxy='${dir.path}/faces-2048.png';
     try {
       final engine=await ref.read(engineProvider.future);
-      final a=await engine.session.analyze(_proxyPath!);
-      if(a.boxes.isEmpty || a.landmarks.isEmpty) throw StateError('No suitable face detected. Try a closer portrait.');
-      final b=a.boxes.first;
-      final rect=await _abpn.invokeMapMethod<String,dynamic>('prepare',{
-        'input':_proxyPath!, 'output':mapPath,
-        'box':b.toJson(), 'landmarks':a.landmarks.first,
-      });
-      if(rect==null || !await File(mapPath).exists()) throw StateError('No model result');
-      final values=<String,double>{for(final k in ['aiX','aiY','aiW','aiH']) k:(rect[k] as num).toDouble()};
-      if(!mounted)return;
-      setState((){_aiMap=mapPath;_aiRect=values;_smooth=.4;_revision++;_original=false;});
+      await engine.native.retouchOriginal(_path!,proxy,{'format':'png','proxyMaxSide':2048});
+      final a=await engine.session.analyze(proxy);
+      final faces=a.boxes.isEmpty ? <List<double>>[] : (await _facemesh.invokeListMethod<Object?>('landmarks',{
+        'input':proxy,'boxes':[for(final b in a.boxes) b.toJson()],'eyes':a.landmarks,
+      }) ?? const []).map((f)=>(f as List).map((v)=>(v as num).toDouble()).toList()).toList();
+      if(!mounted) return;
+      if(faces.isEmpty) { setState(()=>_error='No face found to retouch.'); return; }
+      setState((){_faces=faces;_finish=true;_revision++;_original=false;});
     } catch(e) {
-      if(mounted)setState(()=>_error='AI skin: $e');
+      if(mounted) setState(()=>_error='Face analysis: $e');
     } finally {
+      try {await File(proxy).delete();} on FileSystemException {}
       if(mounted){setState(()=>_busy=false);_schedulePreview(immediate:true);}
     }
   }
-  Future<void> _heal() async {
-    if(!Platform.isAndroid || _proxyPath==null || _path==null || _busy || _rendering) return;
-    setState((){_busy=true;_error=null;_healNotice='Detecting blemishes locally…';});
-    final dir=_dir!;
-    final scratch=await dir.createTemp('heal-');
-    try {
-      final engine=await ref.read(engineProvider.future);
-      final a=await engine.session.analyze(_proxyPath!);
-      if(a.boxes.isEmpty || a.landmarks.isEmpty) throw StateError('No suitable face detected.');
-      final full=await engine.session.analyze(_path!);
-      final mask='${scratch.path}/mask.f32';
-      final plan=await _abpn.invokeMapMethod<String,dynamic>('planHeal',{
-        'input':_proxyPath!, 'output':mask, 'box':a.boxes.first.toJson(),
-        'landmarks':a.landmarks.first, 'width':full.width,'height':full.height,
-      });
-      if(plan==null) throw StateError('No detection result');
-      final tiles=(plan['tiles'] as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();
-      if(tiles.isEmpty) {
-        if(mounted)setState(()=>_healNotice='No confident blemishes detected in protected cheek areas.');
-        return;
-      }
-      if(mounted)setState(()=>_healNotice='Preparing ${tiles.length} full-resolution AI healing patches…');
-      for(var i=0;i<tiles.length;i++){
-        final t=tiles[i], raw='${scratch.path}/raw-$i.rgb';
-        t['raw']=raw;t['path']='${scratch.path}/delta-$i.i16';
-        await engine.native.retouchOriginal(_path!,raw,{
-          'format':'png','rawPatch':true,'inspectSide':576,
-          'inspectX':((t['ox'] as num)+288)/(full.width-1),
-          'inspectY':((t['oy'] as num)+288)/(full.height-1),
-        });
-      }
-      final changed=await _abpn.invokeMethod<int>('healPatches',{
-        'width':full.width,'height':full.height,'mask':mask,'rect':plan,'tiles':tiles,
-      });
-      if(changed==null || changed==0) {
-        if(mounted)setState(()=>_healNotice='AI found no measurable corrections.');
-        return;
-      }
-      final healed='${dir.path}/healed.png',proxy='${dir.path}/healed-proxy.png';
-      final patches=[for(final t in tiles) {for(final key in ['x','y','w','h','path']) key:t[key]}];
-      await engine.native.retouchOriginal(_path!,healed,{'format':'png','keepGps':true,'healPatches':patches});
-      await engine.native.retouchOriginal(healed,proxy,{'format':'png','proxyMaxSide':1000});
-      if(!mounted)return;
-      setState((){_healedPath=healed;_healedProxy=proxy;_healEnabled=true;_revision++;_original=false;
-        _healNotice='Healing applied · inspect at 100% and disable if any permanent marks change.';});
-    } catch(e) {
-      if(mounted)setState((){_error='AI healing: $e';_healNotice=null;});
-    } finally {
-      try {await scratch.delete(recursive:true);} on FileSystemException {}
-      if(mounted){setState(()=>_busy=false);_schedulePreview(immediate:true);}
-    }
-  }
+  Widget _finishSlider(String label,String key) => _slider(label,_fs[key]!,(v)=>_fs[key]=v);
   Future<void> _inspect() async {
     if(_path==null || _busy || _rendering) return;
     final side=(MediaQuery.sizeOf(context).width*MediaQuery.devicePixelRatioOf(context)).floor().clamp(128,1024).toInt();
@@ -370,14 +325,24 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
             ],selected:{_tab},onSelectionChanged:_busy?null:(v)=>setState(()=>_tab=v.first)),
             const SizedBox(height:12),
             if(_tab==0)...[
-              const Text('Experimental Alibaba AI · main face, cheek areas only. Inspect at 100% before saving.',style:TextStyle(fontSize:12,color:Colors.white70)),
-              if(_aiMap==null) FilledButton(onPressed:(_busy||_rendering||!Platform.isAndroid)?null:_prepareAI,child:const Text('Analyse skin locally')),
-              if(_aiMap!=null) _slider('AI skin strength',_smooth,(v)=>_smooth=v),
-              const SizedBox(height:12),
-              if(_healedPath==null) FilledButton.tonal(onPressed:(_busy||_rendering||!Platform.isAndroid)?null:_heal,child:const Text('Detect & heal blemishes')),
-              if(_healedPath!=null) SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('AI blemish healing'),value:_healEnabled,onChanged:(_busy||_rendering)?null:(v)=>_change(()=>_healEnabled=v)),
-              if(_healNotice!=null) Text(_healNotice!,style:const TextStyle(fontSize:12)),
-              const Text('No whitening. Healing synthesises pixels only inside the detected mask. Makeup, jewellery and permanent mark protection require review.',style:TextStyle(fontSize:12,color:Colors.white70)),
+              const Text('Natural retouching for every face. Skin colour is locked; eyes, lips and jewellery are protected. Inspect at 100% before saving.',style:TextStyle(fontSize:12,color:Colors.white70)),
+              const SizedBox(height:8),
+              if(_faces==null) FilledButton(onPressed:(_busy||_rendering||!Platform.isAndroid)?null:_findFaces,child:const Text('Retouch faces')),
+              if(_faces!=null)...[
+                SwitchListTile(contentPadding:EdgeInsets.zero,title:Text('Retouch · ${_faces!.length} ${_faces!.length==1?'face':'faces'}'),value:_finish,onChanged:(_busy||_rendering)?null:(v)=>_change(()=>_finish=v)),
+                if(_finish)...[
+                  _finishSlider('Overall','intensity'),
+                  _finishSlider('Blemishes','blemish'),
+                  _finishSlider('Smoothing','smoothing'),
+                  _finishSlider('Texture (50 = original)','texture'),
+                  _finishSlider('Even tone','even_tone'),
+                  _finishSlider('Even colour','even_colour'),
+                  _finishSlider('Dodge & burn','dodge_burn'),
+                  _finishSlider('Under-eye','under_eye'),
+                  _finishSlider('Shine','shine'),
+                  SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Keep moles and beauty marks'),value:_keepMoles,onChanged:(_busy||_rendering)?null:(v)=>_change(()=>_keepMoles=v)),
+                ],
+              ],
             ],
             if(_tab==1)...[
               _slider('Colour noise',_clean,(v)=>_clean=v),
@@ -396,7 +361,7 @@ class _RetouchPageState extends ConsumerState<RetouchPage> {
               ]),
             ],
             Align(alignment:Alignment.centerRight,child:TextButton(onPressed:_busy?null:()=>_change((){
-              _healEnabled=false;_smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_roughness=.5;_target=0;
+              _healEnabled=false;_fs=Map.of(_finishDefaults);_keepMoles=true;_smooth=0;_clean=0;_sharpen=0;_grain=0;_size=1;_roughness=.5;_target=0;
             }),child:const Text('Reset all'))),
           ])),
           const Divider(height:1),
