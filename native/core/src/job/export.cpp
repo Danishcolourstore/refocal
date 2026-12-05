@@ -44,6 +44,7 @@
 #include "image/metaio.hpp"
 #include "image/ops.hpp"
 #include "job/events.hpp"
+#include "job/finish.hpp"
 #include "job/job.hpp"
 #include "job/session.hpp"
 #include "pipeline/bandstore.hpp"
@@ -361,7 +362,7 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
     if (double(header.w)*header.h > 100e6) fail(ENH_E_LIMIT,"retouch supports up to 100 MP");
     ImageInfo info;
     SourceMeta source_meta;
-    const Rgb8 src=decode_image(input,&info,&source_meta);
+    Rgb8 src=decode_image(input,&info,&source_meta);
     if (!source_meta.alpha.empty()) fail(ENH_E_INVALID,"transparent input is not supported for retouch");
     const int o=info.orientation, w=o>=5?src.h:src.w, h=o>=5?src.w:src.h;
     struct HealPatch { int x,y,w,h; std::vector<int16_t> delta; };
@@ -399,6 +400,13 @@ extern "C" enh_status enh_grains_retouch(const char* input, const char* options_
       }
       return src.row(sy)+size_t(sx)*3;
     };
+    // Grains finishing (shared retouch core): faces are retouched in the decoded pixels, so every
+    // later step (detail, grain, proxy, inspection, export) sees the same result.
+    if(enh::finish::requested(p)) {
+      try {
+        enh::finish::apply(p,input,w,h,[&](int x,int y){ return const_cast<uint8_t*>(pixel(x,y)); });
+      } catch(const std::invalid_argument& e) { fail(ENH_E_INVALID,e.what()); }
+    }
     OutputMeta meta;
     meta.icc=std::move(source_meta.icc);
     if (!source_meta.exif.empty())

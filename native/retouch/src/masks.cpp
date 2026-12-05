@@ -26,6 +26,8 @@ static cv::Mat f32(const cv::Mat& m8) {
   return o;
 }
 
+cv::Rect face_region(const Face& f, int w, int h) { return face_roi(f, w, h); }
+
 FaceMasks build_masks(const cv::Mat& roi, const Face& face, const std::vector<Face>& others) {
   const int H = roi.rows, W = roi.cols;
   const double iod_full = face.iod();

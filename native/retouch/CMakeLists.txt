@@ -7,7 +7,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+if(NOT TARGET opencv_core OR NOT TARGET opencv_imgproc)
+  find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+endif()
 
 add_library(cs_retouch STATIC
   src/filters.cpp

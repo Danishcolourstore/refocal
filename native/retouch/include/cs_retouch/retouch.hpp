@@ -38,6 +38,9 @@ struct Face {
 enum class AiModel { Generator = 0, Detector = 1 };
 using AiRunner = std::function<cv::Mat(AiModel, const cv::Mat&)>;
 
+// Region of the image a face's retouching can touch (masks.face_roi).
+cv::Rect face_region(const Face& f, int w, int h);
+
 // Layer order of the compositor (same as settings.LAYERS).
 extern const std::array<const char*, 13> kLayerNames;
 

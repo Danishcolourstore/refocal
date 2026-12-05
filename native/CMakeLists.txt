@@ -185,6 +185,10 @@ foreach(o ANIM_UTILS CWEBP DWEBP GIF2WEBP IMG2WEBP VWEBP WEBPINFO WEBPMUX EXTRAS
 endforeach()
 add_subdirectory(third_party/libwebp EXCLUDE_FROM_ALL SYSTEM)
 
+# ---- OpenCV core+imgproc and the shared retouch core (Grains finishing) ----
+include(cmake/opencv_min.cmake)
+add_subdirectory(retouch EXCLUDE_FROM_ALL)
+
 # ---- libenh ----
 set(ENH_SOURCES
   core/src/enh.cpp
@@ -215,6 +219,7 @@ set(ENH_SOURCES
   core/src/job/job.cpp
   core/src/job/viewer.cpp
   core/src/job/export.cpp
+  core/src/job/finish.cpp
   core/src/policy/analyze.cpp
   core/src/policy/benchmark.cpp
   core/src/policy/blocklist.cpp
@@ -240,7 +245,10 @@ target_include_directories(enh_core SYSTEM PRIVATE ${DART_DL_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/json/single_include ${MONOCYPHER_DIR}
   ${MONOCYPHER_DIR}/optional)
 target_link_libraries(enh_core PUBLIC ncnn jpeg_static png_static webpdemux libwebpmux ZLIB::ZLIB
-  Threads::Threads)
+  Threads::Threads cs_retouch)
+# The retouch glue mirrors OpenCV/NumPy float maths; the strict conversion warnings do not fit it.
+set_source_files_properties(core/src/job/finish.cpp PROPERTIES COMPILE_OPTIONS
+  "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion")
 set_source_files_properties(${DART_DL_DIR}/dart_api_dl.c PROPERTIES COMPILE_OPTIONS "-w")
 # Our code (core, CLI, tests, fuzzers); third_party keeps its own flags and its headers are
 # SYSTEM. Narrowing and sign changes are explicit (util/size.hpp).
